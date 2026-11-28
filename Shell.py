@@ -5799,7 +5799,7 @@ class PipewireItem:
         if link:
             self.link = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], icon_name="insert-link-symbolic", tooltip_text="Link")
             self.actions.prepend(self.link)
-            self.links = TagRow(title="Links", tag_class=PipewireTag)
+            self.links = TagRow(title="Links", drag=False, tag_class=PipewireTag)
             group = Adw.PreferencesGroup()
             self.from_combo = Adw.ComboRow(title="From", expression=Gtk.PropertyExpression.new(PipewireObject, None, "name"))
             t = Adw.ComboRow(title="To", expression=Gtk.PropertyExpression.new(PipewireObject, None, "title"), model=PipewirePort.input)
