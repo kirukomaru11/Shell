@@ -215,9 +215,10 @@ except ModuleNotFoundError:
 
 from io import FileIO
 from re import compile as Regex
+from ast import literal_eval
 from pty import fork as pty_fork
-from time import sleep
-from json import loads as json, dumps as json_string
+from json import loads as json, dumps as json_string, JSONDecoder, JSONDecodeError
+from codecs import getincrementaldecoder
 from string import ascii_lowercase, ascii_uppercase
 from select import select
 from fnmatch import fnmatch
@@ -234,7 +235,7 @@ class Spawner:
         if isinstance(command, str): command = GLib.shell_parse_argv(command)[-1]
         if FLATPAK_ID and host:
             command[0] = command[0].split(ROOT, 1)[-1]
-            command = ["flatpak-spawn", "--host", "script", "-q", "-c", " ".join(command), "/dev/null"] if pty else ["flatpak-spawn", "--host"] + command
+            command = ["flatpak-spawn", "--host", "--watch-bus"] + command
         if detach:
             self.pid = Popen(command, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True).pid
             return
@@ -247,6 +248,7 @@ class Spawner:
             self.pid = self.process.pid
             self.input_fd = self.process.stdin.fileno()
             read_fd = self.process.stdout.fileno()
+        decoder = getincrementaldecoder("utf-8")()
         while True:
             ready, _, _ = select([read_fd], [], [], 0.2)
             if ready:
@@ -255,7 +257,8 @@ class Spawner:
                 except OSError: break
                 if not data: break
                 if read_func:
-                    if read_func(self, data.decode()): break
+                    text = decoder.decode(data)
+                    if read_func(self, text): break
                 elif hasattr(self, "read"):
                     if self.read(data.decode()): break
             if not pty and self.process.poll() != None: break
@@ -3515,7 +3518,7 @@ class ImageCopy:
                     ImageCopy.sessions.remove(session)
                     ImageCopy.destroy_object(o.capture_session)
             else: ImageCopy.destroy_object(o.capture_session)
-        for i in ("capture_session", "session", "buffer", "serial", "node_id", "pipewire", "source", "prompt", "dmabuf", "data", "width", "height", "stride", "format", "do_ready"):
+        for i in ("capture_session", "session", "buffer", "pipewire", "source", "prompt", "dmabuf", "data", "width", "height", "stride", "format", "do_ready"):
             if hasattr(o, i): delattr(o, i)
 
     @staticmethod
@@ -3526,12 +3529,6 @@ class ImageCopy:
         ImageCopy.destroy_object(proxy)
         frame = ImageCopy.capture_frame(add_user=False, **kwargs)
         for k, v in attrs.items(): setattr(frame, k, v)
-
-    @staticmethod
-    def get_gsr():
-        ImageCopy.gsr = "/bin/gpu-screen-recorder"
-        if FLATPAK_ID: return exists(Path(ROOT, ImageCopy.gsr))
-        return exists(ImageCopy.gsr)
 
     @staticmethod
     def get_caps(buffer):
@@ -3990,15 +3987,19 @@ class Vault(ListObject):
 
     def sync_all():
         if not len(Vault.list): return
-        r = json(Spawner("findmnt -t fuse.gocryptfs --json").output.strip())
         for i in Vault.list:
             i.is_locked = True
-        for i in r.get("filesystems"):
-            if not i.get("target", False): continue
-            f = Vault.list[i.get("source", "")]
+        mounts = {}
+        for line in Spawner("cat /proc/mounts").output.strip().splitlines():
+            fields = line.split()
+            if len(fields) >= 3 and fields[2] == "fuse.gocryptfs":
+                fields = [literal_eval(f'"{i}"') for i in fields[:2]]
+                mounts[fields[0]] = fields[1]
+        for k, v in mounts.items():
+            f = Vault.list[k]
             if f:
                 f.is_locked = False
-        return r
+        return mounts
 
     def unlock(self, sync_all=True):
         if sync_all: Vault.sync_all()
@@ -4015,7 +4016,7 @@ class Vault(ListObject):
     def prompt_unlock(p):
         vault = p.vault
         p.vault = None
-        vault.do_unlock(p.get_extra_child().get_text())
+        Task(vault.do_unlock, p.get_extra_child().get_text()).start()
 
     def do_unlock(self, p=None):
         if not self.is_locked: return
@@ -4056,7 +4057,7 @@ class Vault(ListObject):
             if not self.nonempty and list_dir(self.mountpoint): return Notification(app=INFO["ID"], title=f"Vault {self.name} error", description="Mountpoint not empty", display="system-lock-screen-symbolic")
         password = (p or "")
         def r(spawner, text):
-            if any(i in text for i in ("Decrypting master key", "-allow_other\" is set", "mounted and ready", "syslog delivery error")) or not text: return
+            if any(i in text for i in ("Decrypting master key", "-allow_other\" is set", "syslog delivery error")) or not text: return
             if "Password:" in text:
                 spawner.write(password)
                 return
@@ -4064,6 +4065,7 @@ class Vault(ListObject):
                 spawner.write(password)
                 return
             elif "Your master key is" in text:
+                print(text)
                 text = "".join([i for i in text.split("master key is:", 1)[-1].split("[2m", 1)[-1].split("[0m", 1)[0][:-1] if i.isdigit() or i == "-" or i in ascii_lowercase])
                 box = Gtk.Box(css_name="master-key", valign=Gtk.Align.CENTER, orientation=Gtk.Orientation.VERTICAL)
                 box.append(Gtk.Label(css_classes=["title-1"], label="Your master key is"))
@@ -4073,6 +4075,7 @@ class Vault(ListObject):
                 d.add_css_class("vaults")
                 d.present()
                 return
+            elif "mounted and ready" in text: return True
             elif "passfile: could not read" in text:
                 text = "Could not read from passfile"
             elif "Password incorrect" in text:
@@ -4088,19 +4091,18 @@ class Vault(ListObject):
             if text: self.error(text)
             return True
         Spawner(command, r, pty=True)
-        if init: self.do_unlock()
-        else: Vault.sync_all()
+        if init: Task.invoke(self.do_unlock)
+        else: Task.invoke(Vault.sync_all)
 
     def error(self, e): Notification(app=INFO["ID"], title=f"Vault {self.name} error", description=e, display="system-lock-screen-symbolic")
 
     def lock(self):
-        r = Vault.sync_all()
         if not self.is_locked:
-            for i in r.get("filesystems"):
-                if i.get("target", False) and i.get("source", "") == self.cypherdir:
-                    try: Spawner(f"umount {i['target']}")
+            for k, v in Vault.sync_all().items():
+                if k == self.cypherdir:
+                    try: Spawner(f"/usr/bin/fusermount3 -u \"{v}\"")
                     except Exception as e: print("Vault:", e)
-        self.is_locked = True
+        Vault.sync_all()
 
     @staticmethod
     def new(*_): Vault.edit()
@@ -4151,8 +4153,11 @@ class Vault(ListObject):
             header.pack_end(Button(icon_name="document-edit", tooltip_text="Change Password", callback=Vault.change_password))
         else: header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.do_add))
         toolbar.add_top_bar(header)
-        page = Adw.NavigationPage(title="Edit" if self else "New", child=toolbar)
-        Settings.get_content().push(page)
+        title = "Edit" if self else "New"
+        if Vaults.get_root() == Settings:
+            page = Adw.NavigationPage(title=title, child=toolbar)
+            Settings.get_content().push(page)
+        else: Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=title, content=Adw.ToastOverlay(child=toolbar)).present()
 
     @staticmethod
     def do_change_name(r):
@@ -4172,7 +4177,7 @@ class Vault(ListObject):
         if not toolbar.vault.passfile: g.append(Gtk.PasswordEntry(placeholder_text="Master Key" if toolbar.vault.masterkey else "Password", show_peek_icon=True))
         g.append(Gtk.PasswordEntry(placeholder_text="New Password", show_peek_icon=True))
         p.vault = toolbar.vault
-        p.present(Settings)
+        p.present(b.get_root())
 
     @staticmethod
     def do_change_password(p):
@@ -4246,14 +4251,17 @@ class Vault(ListObject):
         if not hasattr(toolbar, "vault"): return
         p = Prompt(callback=Vault.do_delete, heading="Delete Vault?", body="This will not delete any files/folders")
         p.vault = toolbar.vault
-        p.present(Settings)
+        p.root = b.get_root()
+        p.present(p.root)
 
     @staticmethod
     def do_delete(p):
         Vault.list.remove(p.vault)
         p.vault.lock()
         p.vault = None
-        Settings.get_content().pop()
+        if p.root == Settings: p.root.get_content().pop()
+        else: p.root.close()
+        p.root = None
 
     @staticmethod
     def do_add(b):
@@ -4263,10 +4271,11 @@ class Vault(ListObject):
         Vault.list.append(toolbar.vault)
         toolbar.vault.lock()
         toolbar.vault = None
-        Settings.get_content().pop()
+        if b.get_root() == Settings: b.get_root().get_content().pop()
+        else: b.get_root().close()
 
     @staticmethod
-    def select_folder(b): Gtk.FileDialog().select_folder(Settings, None, Vault.do_select_folder, b)
+    def select_folder(b): Gtk.FileDialog().select_folder(Vaults.get_root(), None, Vault.do_select_folder, b)
 
     @staticmethod
     def do_select_folder(a, r, b):
@@ -4330,6 +4339,82 @@ class VaultItem(ListItem):
     @staticmethod
     def title_bind(b, v): return v or "Unnamed"
 
+class Vaults(Adw.Bin):
+    def __init__(self):
+        global Vaults
+        Vaults = self
+        if Vault.gocryptfs:
+            Vault.list = List(Vault, unique="cypherdir", list=App.default.data.read(table="Vaults", return_dict=True, force_tuple=True))
+            status = Adw.StatusPage(title="No Vaults", icon_name="system-lock-screen-symbolic")
+            Vault.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
+            v = Gtk.ListView(model=Gtk.NoSelection(model=Vault.list), factory=VaultItem.factory)
+            v.set_css_classes([])
+            p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
+            p.add_overlay(status)
+        else:
+            p = Adw.StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs")
+        super().__init__(child=p)
+        self.add_css_class("vaults")
+
+    def setup_header(self, header): header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.new, sensitive=Vault.gocryptfs))
+
+class Controllers(Adw.Bin):
+    def __init__(self):
+        global Controllers
+        Controllers = self
+        status = Adw.StatusPage(title="No Controllers", icon_name="input-gaming-symbolic")
+        Controller.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
+        v = Gtk.ListView(model=Gtk.NoSelection(model=Controller.list), factory=ControllerItem.factory)
+        v.set_css_classes([])
+        p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
+        p.add_overlay(status)
+        p.add_css_class("controllers")
+        super().__init__(child=p)
+        self.add_css_class("controllers")
+        v = DataSetting["Controllers Agent"]
+        Settings.controllers_agent = v if v != None else True
+        if Settings.controllers_agent: Task.invoke(Controllers.start_controllers)
+
+    def setup_header(self, header):
+        s = Gtk.Switch()
+        Settings.bind_property("controllers-agent", s, "active", SYNC_BIND)
+        header.pack_end(s)
+
+    @staticmethod
+    def start_controllers():
+        try:
+            previous = Spawner("pactl list short").output.split("\n")
+            for i in previous:
+                if "sink_name=shell-ds4" in i:
+                    _id = i.split("\t", 1)[0]
+                    Spawner(f"pactl unload-module {_id}", detach=True)
+        except: pass
+        for i in list_dir("/dev"):
+            if i.startswith("hidraw"): Task.invoke(Controllers.try_hidraw, f"/dev/{i}")
+        Controllers.monitor = Gio.File.new_for_path("/dev").monitor_directory(Gio.FileMonitorFlags.NONE)
+        Controllers.monitor.connect("changed", Controllers.dev_changed)
+
+    @staticmethod
+    def try_hidraw(device):
+        d = device.split("/dev/", 1)[-1]
+        try:
+            info = get_contents(f"/sys/class/hidraw/{d}/device/uevent").decode()
+        except: return
+        name = info.split("HID_NAME=", 1)[-1].split("\n", 1)[0]
+        addr = info.split("HID_UNIQ=", 1)[-1].split("\n", 1)[0].upper()
+        if name in ("Wireless Controller",): Controller(device, addr, "bluetooth")
+        elif name in ("Sony Computer Entertainment Wireless Controller", "Sony Interactive Entertainment Wireless Controller"): Controller(device, addr, "usb")
+
+    @staticmethod
+    def dev_changed(m, f, fo, t):
+        path = f.get_path()
+        name = basename(path)
+        if name.startswith("hidraw"):
+            if t == Gio.FileMonitorEvent.DELETED:
+                for i in Controller.list:
+                    if i.device == path: Task.invoke(i.remove)
+            if t == Gio.FileMonitorEvent.CREATED: GLib.timeout_add(1000, Controllers.try_hidraw, path)
+
 class Settings(Window):
     APPEARANCE = "org.freedesktop.appearance"
     DESKTOP = "org.gnome.desktop.interface"
@@ -4386,6 +4471,7 @@ class Settings(Window):
             "Themes": ["theme", "icon_theme", "button_layout"],
             "Animations": ["reduced_motion"]
             },
+        "Audio": {},
         "Controllers": {},
         "Vaults": {},
         "Portal": {
@@ -4411,6 +4497,7 @@ class Settings(Window):
         navigation = Adw.NavigationView()
         navigation.add(Adw.NavigationPage(title="Settings", child=view))
         super().__init__(content=navigation)
+        self.stack = stack
         self.set_properties(default_width=800, default_height=800, hide_on_close=True)
         self.breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.new_length(Adw.BreakpointConditionLengthType.MAX_WIDTH, 650, Adw.LengthUnit.PX))
         self.breakpoint.add_setter(view, "collapsed", True)
@@ -4421,34 +4508,17 @@ class Settings(Window):
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
-                if Vault.gocryptfs:
-                    Vault.list = List(Vault, unique="cypherdir", static=True, list=App.default.data.read(table="Vaults", return_dict=True, force_tuple=True))
-                    status = Adw.StatusPage(title="No Vaults", icon_name="system-lock-screen-symbolic")
-                    Vault.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
-                    v = Gtk.ListView(model=Gtk.NoSelection(model=Vault.list), factory=VaultItem.factory)
-                    v.set_css_classes([])
-                    p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
-                    p.add_overlay(status)
-                    p.add_css_class("vaults")
-                    header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.new))
-                else:
-                    p = Adw.StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs")
+                p = Vaults()
+                self.popout_button(p, header)
+            elif page == "Audio":
+                p = PipewireManager()
+                self.popout_button(p, header)
             elif page == "Controllers":
-                v = DataSetting["Controllers Agent"]
-                self.controllers_agent = v if v != None else True
-                status = Adw.StatusPage(title="No Controllers", icon_name="input-gaming-symbolic")
-                Controller.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
-                v = Gtk.ListView(model=Gtk.NoSelection(model=Controller.list), factory=ControllerItem.factory)
-                v.set_css_classes([])
-                p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
-                p.add_overlay(status)
-                p.add_css_class("controllers")
-                if self.controllers_agent: Task.invoke(self.__class__.start_controllers)
-                s = Gtk.Switch()
-                self.bind_property("controllers-agent", s, "active", SYNC_BIND)
-                header.pack_end(s)
+                p = Controllers()
+                self.popout_button(p, header)
             else:
                 p = GroupsPage()
+            if hasattr(p, "setup_header"): p.setup_header(header)
             toolbar.set_content(p)
             stack.add_titled(toolbar, page, page)
             if page == "Portal":
@@ -4553,40 +4623,52 @@ class Settings(Window):
         self.__class__.instance = self
         if not self.dbus: self.present()
 
-    @staticmethod
-    def start_controllers():
-        try:
-            previous = Spawner("pactl list short").output.split("\n")
-            for i in previous:
-                if "sink_name=shell-ds4" in i:
-                    _id = i.split("\t", 1)[0]
-                    Spawner(f"pactl unload-module {_id}", detach=True)
-        except: pass
-        for i in list_dir("/dev"):
-            if i.startswith("hidraw"): Task.invoke(Settings.try_hidraw, f"/dev/{i}")
-        Settings.controllers_monitor = Gio.File.new_for_path("/dev").monitor_directory(Gio.FileMonitorFlags.NONE)
-        Settings.controllers_monitor.connect("changed", Settings.dev_changed)
+    def popout_button(self, content, header):
+        toolbar = header.get_ancestor(Adw.ToolbarView)
+        toolbar.content = content
+        header.pack_end(Button(callback=self.__class__.do_popout_button, bindings=[(content, "root", None, "icon-name", DEFAULT_BIND, self.__class__.popout_button_icon_bind), (None, "icon-name", None, "tooltip-text", DEFAULT_BIND, self.__class__.popout_button_tooltip_bind)]))
 
     @staticmethod
-    def try_hidraw(device):
-        d = device.split("/dev/", 1)[-1]
-        try:
-            info = get_contents(f"/sys/class/hidraw/{d}/device/uevent").decode()
-        except: return
-        name = info.split("HID_NAME=", 1)[-1].split("\n", 1)[0]
-        addr = info.split("HID_UNIQ=", 1)[-1].split("\n", 1)[0].upper()
-        if name in ("Wireless Controller",): Controller(device, addr, "bluetooth")
-        elif name in ("Sony Computer Entertainment Wireless Controller", "Sony Interactive Entertainment Wireless Controller"): Controller(device, addr, "usb")
+    def do_popout_button(b):
+        stack = b.get_ancestor(Adw.ViewStack)
+        Settings.toggle_popout(stack.get_visible_child_name() if stack else b.get_root().get_name())
+
+    def toggle_popout(self, page):
+        page_toolbar = self.stack.get_child_by_name(page)
+        content = page_toolbar.content
+        page_content = page_toolbar.get_content()
+        page_toolbar.set_content(None)
+        page_content.unparent()
+        root = content.get_root()
+        content.unparent()
+        page_toolbar.set_content(None)
+        if isinstance(page_content, Adw.StatusPage):
+            Task.invoke(page_toolbar.set_content, content)
+            if root:
+                root.set_content(None)
+                root.close()
+        else:
+            page_toolbar.set_content(Adw.StatusPage(title=f"{page} is open in another window"))
+            toolbar = Adw.ToolbarView(content=content)
+            header = Adw.HeaderBar()
+            toolbar.add_top_bar(header)
+            Settings.popout_button(content, header)
+            if hasattr(content, "setup_header"): content.setup_header(header)
+            w = Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=Adw.ToastOverlay(child=toolbar))
+            w.connect("close-request", self.__class__.do_close_popout_window)
+            w.present()
 
     @staticmethod
-    def dev_changed(m, f, fo, t):
-        path = f.get_path()
-        name = basename(path)
-        if name.startswith("hidraw"):
-            if t == Gio.FileMonitorEvent.DELETED:
-                for i in Controller.list:
-                    if i.device == path: Task.invoke(i.remove)
-            if t == Gio.FileMonitorEvent.CREATED: GLib.timeout_add(1000, Settings.__class__.try_hidraw, path)
+    def do_close_popout_window(w):
+        if not w.get_content(): return
+        w.set_content(None)
+        Task.invoke(Settings.toggle_popout, w.get_name())
+
+    @staticmethod
+    def popout_button_tooltip_bind(b, v): return "Pop Out" if v == "adw-external-link-symbolic" else "Back to Settings"
+
+    @staticmethod
+    def popout_button_icon_bind(b, v): return "adw-external-link-symbolic" if v == Settings else "edit-undo-symbolic"
 
     @staticmethod
     def do_popout(b):
@@ -4744,6 +4826,10 @@ class Authorize(EntryPrompt):
             elif "FAILURE" in text:
                 self.get_extra_child().set_text("")
                 self.get_extra_child().set_property("placeholder-text", "Try Again...")
+                window = self.get_ancestor(Gtk.Window)
+                if window:
+                    window.set_child(None)
+                    window.close()
                 self.present()
             else: spawner.write(self.get_extra_child().get_text().encode())
         Spawner(["/usr/lib/polkit-1/polkit-agent-helper-1", GLib.getenv("USER"), self.cookie], r)
@@ -4778,10 +4864,9 @@ class ScreenCast(CancellablePrompt):
     session = GObject.Property(type=str)
     session_handle = GObject.Property(type=str)
     video_selected = GObject.Property(type=str)
-    audio_selected = GObject.Property(type=str)
+    audio_selected = GObject.Property(type=int)
     file = GObject.Property(type=Gio.File)
     show_cursor = GObject.Property(type=bool, default=True)
-    gpu_screen_recorder = GObject.Property(type=bool, default=False)
     invocation = GObject.Property(type=Gio.DBusMethodInvocation)
     options = GObject.Property(type=object)
     iface = "org.gnome.Mutter.ScreenCast"
@@ -4790,32 +4875,28 @@ class ScreenCast(CancellablePrompt):
         super().__init__(handle=p[0] if p else "")
         self.session_handle = p[1] if p else ""
         self.invocation = inv
-        self.audios, self.videos = {}, {}
+        self.videos = {}
         box = Gtk.ListBox(css_classes=("boxed-list", "main"), selection_mode=Gtk.SelectionMode.NONE)
         self.set_properties(heading="Start Share" if self.invocation else "Start Recording", extra_child=box)
         if not self.invocation:
-            self.gpu_screen_recorder = ImageCopy.get_gsr()
-        if self.gpu_screen_recorder: Task(self.__class__.get_gsr_options, self).start()
-        else:
-            if not self.invocation:
-                self.videos["None"] = False
-            toplevels = getattr(ImageCopy, "toplevel_capture", False)
-            if hasattr(ImageCopy, "manager"):
-                for i in Gdk.Display.get_default().get_monitors():
-                    self.videos[i.get_connector()] = i
-                if layer_shell:
-                    self.videos["Select Area"] = "Select Area"
-            if self.invocation and p and hasattr(self.__class__, "iface") and hasattr(Niri, "connection"):
-                self.session = self.__class__.niri_sessions[p[1]]
-                self.videos["niri Dynamic Cast Target"] = 1
-                toplevels = True
-            if toplevels and ImageCopy.toplevel_list.name.decode() in Wayland.interfaces:
-                o = Wayland.registry.bind(ImageCopy.toplevel_list, *Wayland.interfaces[ImageCopy.toplevel_list.name.decode()])
-                o.screencast = self
-                o.dispatcher(ImageCopy.toplevel_list_dispatcher)
-                Gdk.Display.get_default().sync()
-                o.stop()
-            Task.invoke(self.setup, audio_select)
+            self.videos["None"] = False
+        toplevels = getattr(ImageCopy, "toplevel_capture", False)
+        if hasattr(ImageCopy, "manager"):
+            for i in Gdk.Display.get_default().get_monitors():
+                self.videos[i.get_connector()] = i
+            if layer_shell:
+                self.videos["Select Area"] = "Select Area"
+        if self.invocation and p and hasattr(self.__class__, "iface") and hasattr(Niri, "connection"):
+            self.session = self.__class__.niri_sessions[p[1]]
+            self.videos["niri Dynamic Cast Target"] = 1
+            toplevels = True
+        if toplevels and ImageCopy.toplevel_list.name.decode() in Wayland.interfaces:
+            o = Wayland.registry.bind(ImageCopy.toplevel_list, *Wayland.interfaces[ImageCopy.toplevel_list.name.decode()])
+            o.screencast = self
+            o.dispatcher(ImageCopy.toplevel_list_dispatcher)
+            Gdk.Display.get_default().sync()
+            o.stop()
+        Task.invoke(self.setup, audio_select)
 
     def setup(self, audio_select):
         if not self.videos: return self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {}))) if self.invocation else None
@@ -4823,46 +4904,8 @@ class ScreenCast(CancellablePrompt):
         box = self.get_extra_child()
         box.append(select)
         if audio_select:
-            if not hasattr(self, "audios"):
-                self.audios = {"None": False}
-            if not self.gpu_screen_recorder:
-                lines = Spawner("wpctl status").output.splitlines()
-                result = []
-                for n, i in enumerate(lines):
-                    if i == "Audio":
-                        lines = lines[n:]
-                        break
-                group = ""
-                previous = ""
-                for n, i in enumerate(lines):
-                    if not i: break
-                    if not group:
-                        group = i if i.endswith(("Sinks:", "Sources:", "Streams:")) else ""
-                        continue
-                    if len(i) == 4:
-                        group = ""
-                        continue
-                    if ". input_" in i or ". output_" in i: continue
-                    if ". monitor_" in i:
-                        if previous:
-                            previous = ""
-                        continue
-                    if previous: result.append(previous)
-                    previous = i.split(".", 1)[0].replace("│", "").replace("*", "").strip()
-                if previous: result.append(previous)
-                for _id in result:
-                    r = Spawner(f"wpctl inspect {_id}").output
-                    if not "object.serial = \"" in r: continue
-                    name = ""
-                    for i in ("media.name", "node.description"):
-                        if not name and i in r:
-                            name = r.split(f"{i} = \"", 1)[-1].split("\n", 1)[0].split("\"", 1)[0]
-                    if "port.group = \"capture\"" in r:
-                        name = "(Input) " + name
-                    if name:
-                        self.audios[unique_name(name, self.audios)] = r.split("object.serial = \"", 1)[-1].split("\"", 1)[0]
-            s = Adw.ComboRow(title="Audio Source", model=Gtk.StringList.new(tuple(self.audios.keys())))
-            s.bind_property("selected-item", self, "audio-selected", DEFAULT_BIND, string_bind)
+            s = Adw.ComboRow(title="Audio Source", model=PipewireNode.recordable_options)
+            s.bind_property("selected", self, "audio-selected", DEFAULT_BIND)
             box.append(s)
         r = Adw.SwitchRow(title="Show Cursor", active=True)
         r.bind_property("active", self, "show-cursor", DEFAULT_BIND)
@@ -4875,19 +4918,6 @@ class ScreenCast(CancellablePrompt):
             box.append(r)
         select.bind_property("selected-item", self, "video-selected", DEFAULT_BIND, string_bind)
         self.present()
-
-    @staticmethod
-    def get_gsr_options(self):
-        r = str_to_list(Spawner(f"{ImageCopy.gsr} --list-capture-options").output)
-        self.videos["Select Area"] = "Select Area"
-        self.videos.update(dict((i.split("|", 1)[0], i.split("|", 1)[0]) for i in r if not i in ("portal", "region")))
-        self.audios = {"None": False}
-        for i in ("audio-devices", "application-audio"):
-            r = str_to_list(Spawner(f"{ImageCopy.gsr} --list-{i}").output)
-            for it in r:
-                if it.startswith(("default_output", "default_input")): continue
-                self.audios[it.split("|", 1)[-1]] = ("device:" if "device" in i else "app:") + it.split("|", 1)[0]
-        Task.invoke(self.setup, True)
 
     @staticmethod
     def file_bind(b, v): return v.get_uri() if v else "Select File"
@@ -4939,7 +4969,7 @@ class ScreenCast(CancellablePrompt):
             Selector(function_data=self, function=self.__class__.do_pick)
             return
         if not self.invocation:
-            if self.video_selected == "None" and self.videos["None"] == False and self.audio_selected == "None" and self.audios["None"] == False: return
+            if self.video_selected == "None" and self.videos["None"] == False and not self.audio_selected: return
             plaunch = ""
             video = audio = False
             if vs:
@@ -4951,34 +4981,25 @@ class ScreenCast(CancellablePrompt):
                     g = video.get_geometry()
                     crop = ImageCopy.get_crop(W=g.width, H=g.height, w=w, h=h, x=x, y=y)
                     plaunch += f" appsrc emit-signals=false format=time do-timestamp=true is-live=true max-buffers=4 block=false name=Source !{crop} vapostproc ! vah264enc ! h264parse ! queue ! Mux."
-            if self.audios.get(self.audio_selected, False) != False:
-                audio = self.audios[self.audio_selected]
+            if self.audio_selected:
+                audio = PipewireNode.recordable.get_item(self.audio_selected - 1).props["object.serial"]
                 plaunch += " pipewiresrc name=PipeWire do-timestamp=true provide-clock=false ! queue max-size-time=500000000 ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate-type=cbr bitrate=128000 frame-size=20 ! queue ! Mux."
             if not (audio or video): return
             p = Prompt(heading="Stop Recording", callback=self.__class__.stop_recording)
             p.remove_response("cancel")
             plaunch = plaunch.strip() + f" mp4mux name=Mux ! filesink name=File"
-            if self.gpu_screen_recorder:
-                command = ["/bin/flatpak-spawn", "--host"] if FLATPAK_ID else []
-                command.extend([ImageCopy.gsr, "-cursor", "yes" if self.show_cursor else "no", "-o", self.file.get_path() if self.file else self.get_filename()])
-                if video:
-                    if isinstance(video, Gdk.Monitor): command.extend(["-w", f"{w}x{h}+{x}+{y}"])
-                    else: command.extend(["-w", video])
-                if audio: command.extend(["-a", audio])
-                p.pid = Spawner(command, detach=True).pid
-            else:
-                pipeline = p.pipeline = Gst.parse_launch(plaunch.strip())
-                pipeline.get_by_name("File").set_property("location", self.file.get_uri() if self.file else self.get_filename())
-                if audio: pipeline.get_by_name("PipeWire").set_property("target-object", audio)
-                if video:
-                    pipeline.source = pipeline.get_by_name("Source")
-                    pipeline.args = {"source": video, "cursor": self.show_cursor}
-                    frame = ImageCopy.capture_frame(**pipeline.args)
-                    if not frame: return
-                    frame.prompt = p
-                    frame.do_ready = self.__class__.recording_do_ready
-                    pipeline.set_state(Gst.State.PLAYING)
-                else: pipeline.set_state(Gst.State.PLAYING)
+            pipeline = p.pipeline = Gst.parse_launch(plaunch.strip())
+            pipeline.get_by_name("File").set_property("location", self.file.get_uri() if self.file else self.get_filename())
+            if audio: pipeline.get_by_name("PipeWire").set_property("target-object", audio)
+            if video:
+                pipeline.source = pipeline.get_by_name("Source")
+                pipeline.args = {"source": video, "cursor": self.show_cursor}
+                frame = ImageCopy.capture_frame(**pipeline.args)
+                if not frame: return
+                frame.prompt = p
+                frame.do_ready = self.__class__.recording_do_ready
+                pipeline.set_state(Gst.State.PLAYING)
+            else: pipeline.set_state(Gst.State.PLAYING)
             p.present()
         elif not isinstance(vs, Gdk.Monitor) and not result and self.session and hasattr(Niri, "connection") and SESSION:
             b = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, self.__class__.iface, self.session, self.__class__.iface + ".Session", None)
@@ -4998,8 +5019,6 @@ class ScreenCast(CancellablePrompt):
                 "Video Source": vs,
                 "Show Cursor": self.show_cursor
             }
-            if self.audios:
-                ScreenCast.sessions[n]["Audio Source"] = self.audios[self.audio_selected]
             a = vs if isinstance(vs, tuple) else False
             ScreenCast.sessions[n]["Args"] = args = {"source": a[0] if a else vs, "x": a[1] if a else -1, "y": a[2] if a else -1, "w": a[3] if a else 0, "h": a[4] if a else 0, "cursor": self.show_cursor}
             frame = ImageCopy.capture_frame(source=args["source"], cursor=args["cursor"])
@@ -5033,20 +5052,10 @@ class ScreenCast(CancellablePrompt):
             pipeline.set_state(Gst.State.PLAYING)
         pipeline = ScreenCast.sessions[proxy.session]["Pipeline"]
         pipeline.source.emit("push-sample", Gst.Sample.new(buffer, ImageCopy.get_caps(buffer), None, None))
-        if not hasattr(pipeline, "node_id"):
-            try:
-                dump = json(Spawner("pw-dump --no-colors --raw", host=False).output.strip())
-                for i in dump:
-                    if not isinstance(i, dict) or i.get("type", "") != "PipeWire:Interface:Node" or i.get("info", {}).get("props", {}).get("media.name", "") != pipeline.pipewire.get_property("client-name"): continue
-                    pipeline.node_id = i["id"]
-                    pipeline.serial = i["info"]["props"]["object.id"]
-            except Exception as e:
-                print(e)
-        if hasattr(pipeline, "node_id") and ScreenCast.sessions[proxy.session]["Invocations"]:
-            for i in [i for i in ScreenCast.sessions[proxy.session]["Invocations"]]:
-                if ScreenCast.sessions[proxy.session].get("Audio Source", False): pass
-                i.return_value(GLib.Variant("(ua{sv})", (0, { "streams": GLib.Variant("a(ua{sv})", [(pipeline.node_id, {"position": GLib.Variant("(ii)", (0, 0)), "size": GLib.Variant("(ii)", (1000, 1000)), "source_type": GLib.Variant("u", 1)}), ]), "persist_mode": GLib.Variant("u", 0), "pipewire-serial": GLib.Variant("t", pipeline.serial)})))
-                ScreenCast.sessions[proxy.session]["Invocations"].remove(i)
+        for i in [i for i in ScreenCast.sessions[proxy.session]["Invocations"]]:
+            if not "Node ID" in ScreenCast.sessions[proxy.session]: continue
+            i.return_value(GLib.Variant("(ua{sv})", (0, { "streams": GLib.Variant("a(ua{sv})", [(ScreenCast.sessions[proxy.session]["Node ID"], {"position": GLib.Variant("(ii)", (0, 0)), "size": GLib.Variant("(ii)", (1000, 1000)), "source_type": GLib.Variant("u", 1)}), ]), "persist_mode": GLib.Variant("u", 0), "pipewire-serial": GLib.Variant("t", ScreenCast.sessions[proxy.session]["Object ID"] )})))
+            ScreenCast.sessions[proxy.session]["Invocations"].remove(i)
         ImageCopy.new_frame(proxy, source=args["source"], cursor=args["cursor"])
 
     @staticmethod
@@ -5458,10 +5467,546 @@ class Print:
                 if token: Print.tokens.pop(token, None)
         dialog.print_file(None, setup, file, cancellable, done, None)
 
+class PipewireObject(ListObject):
+    display_icon = GObject.Property(type=object)
+    props = GObject.Property(type=object)
+    params = GObject.Property(type=object)
+    title = GObject.Property(type=str, default="")
+    media_class = GObject.Property(type=str, default="")
+    name = GObject.Property(type=str, default="")
+    id = GObject.Property(type=str)
+    selected = GObject.Property(type=int)
+    model = GObject.Property(type=Gio.ListModel)
+    changing = GObject.Property(type=bool, default=False)
+
+    def __init__(self, obj):
+        super().__init__(id=obj["id"])
+        self.load_obj(obj)
+        PipewireObject.objects.append(self)
+
+    def load_obj(self, obj):
+        self.changing = True
+        info = obj.get("info", {}) or {}
+        id = str(obj["id"])
+        if id != self.id:
+            self.id = id
+        params = info.get("params", {})
+        if self.params != params:
+            self.params = params
+        props = info.get("props", {})
+        if props != self.props:
+            self.props = props
+        name = self.props.get("node.name", "")
+        if self.name != name:
+            self.name = name
+        c = self.props.get("media.class", "")
+        if self.media_class != c:
+            self.media_class = c
+        self.changing = False
+
+PipewireObject.objects = List(PipewireObject, "id", static=True)
+
+class PipewireDevice(PipewireObject):
+    input = GObject.Property(type=List)
+    output = GObject.Property(type=List)
+    input_selected = GObject.Property(type=int)
+    output_selected = GObject.Property(type=int)
+    def __init__(self, obj):
+        super().__init__(obj)
+        self.params = self.params
+        self.props = self.props
+
+    def changed(self, p):
+        name = p if isinstance(p, str) else p.get_name()
+        if name == "changing": return
+        if name == "props":
+            self.changing = True
+            title = self.props.get("device.description", "") or self.props.get("device.name", "")
+            if self.title != title:
+                self.title = title
+            v = self.props["device.icon-name"] if "device.icon-name" in self.props else None
+            if getattr(self.display_icon, "name", None) != v:
+                self.display_icon = Gio.ThemedIcon.new_with_default_fallbacks(v) if v else None
+                if self.display_icon:
+                    self.display_icon.name = v
+            self.changing = False
+            return
+        if name == "params":
+            self.changing = True
+            profiles = self.params.get("EnumProfile")
+            l = [str(i.get("description", "") or i.get("name", "") or i.get("index", "")) for i in (profiles or [])]
+            if l != [i.get_string() for i in (self.model or [])]:
+                self.model = List(Gtk.StringObject, list=l)
+            profile = next(iter(self.params["Profile"]), {}).get("index", 0)
+            for n, i in enumerate(profiles):
+                if i["index"] == profile:
+                    if self.selected != n:
+                        self.selected = n
+                    break
+            routes = [i for i in self.params.get("EnumRoute", [])]
+            for i in ("input", "output"):
+                l = [it for it in routes if it["direction"] == i.title()]
+                l2 = next((it for it in self.params.get("Route", []) if it["direction"] == i.title()), False)
+                if l2:
+                    n = next((n for n, it in enumerate(l) if it["index"] == l2["index"]), 0)
+                    if getattr(self, f"{i}_selected", None) != n: setattr(self, f"{i}_selected", n)
+                l = [str(it.get("description", "") or it.get("name", "")) for it in l]
+                if l != [it.get_string() for it in (self.get_property(i) or [])]: setattr(self, i, List(Gtk.StringObject, list=l))
+            self.changing = False
+            return
+        if self.changing: return
+        if name == "selected":
+            i = self.params.get("EnumProfile", [{"index": 0}])[self.selected]
+            Spawner(f"pw-cli set-param {self.id} Profile '{{ index = {i['index']} }}'")
+        if name.startswith(("input-", "output-")) and name.endswith("-selected"):
+            v = self.get_property(name)
+            name = name.split("-selected", 1)[0].title()
+            e = next((it for it in self.params.get("Route", []) if it["direction"] == name), False)
+            i = [i for i in self.params.get("EnumRoute", []) if i["direction"] == name][v]
+            device = e["device"] if e and e["device"] in i["devices"] else next(iter(i["devices"]), 0)
+            Spawner(f"pw-cli set-param {self.id} Route '{{ index = {i['index']}, device = {device}, save = true }}'")
+
+    @staticmethod
+    def filter(i): return isinstance(i, PipewireDevice)
+
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+
+class PipewireNode(PipewireObject):
+    mute = GObject.Property(type=bool, default=False)
+    can_link = GObject.Property(type=bool, default=False)
+    default = GObject.Property(type=bool, default=False)
+    locked = GObject.Property(type=bool, default=False)
+    device = GObject.Property(type=PipewireDevice)
+    channels = GObject.Property(type=List)
+    input_ports = GObject.Property(type=Gio.ListModel)
+    links_model = GObject.Property(type=Gio.ListModel)
+    links = GObject.Property(type=GObject.Strv)
+
+    def __init__(self, obj):
+        super().__init__(obj)
+        def f(i): return i.node == self
+        self.input_ports = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f), model=PipewirePort.list)
+        def f2(i): return i.output_node == self
+        self.links_model = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f2), model=PipewireLink.list)
+        self.links_model.connect("items-changed", self.__class__.links_changed, self)
+        self.input_ports.bind_property("n-items", self, "can-link", DEFAULT_BIND, bool_bind)
+        if self.media_class in ("Audio/Sink", "Audio/Source"):
+            p = "input" if self.media_class == "Audio/Source" else "output"
+            if p == "input": PipewireManager.bind_property("default-audio-source", self, "default", DEFAULT_BIND, self.__class__.default_bind)
+            if p == "output": PipewireManager.bind_property("default-audio-sink", self, "default", DEFAULT_BIND, self.__class__.default_bind)
+            self.device = PipewireObject.objects[str(self.props.get("device.id"))]
+            self.device.bind_property(p, self, "model", DEFAULT_BIND)
+            self.device.bind_property(p + "-selected", self, "selected", SYNC_BIND)
+        if self.media_class == "Stream/Output/Video" and (self.title or "").startswith("shell-screencast-") and self.title.rsplit("-", 1)[-1].isdigit():
+            session = self.title.rsplit("-", 1)[-1]
+            session = ScreenCast.sessions.get(session, {})
+            if session:
+                session["Node ID"], session["Object ID"] = int(self.id), int(self.props["object.id"])
+        self.props = self.props
+        self.params = self.params
+
+    @staticmethod
+    def links_changed(m, a=None, b=None, c=None, self=None):
+        if not self: return
+        self.changing = True
+        self.links = [i.title for i in m]
+        self.changing = True
+
+    def changed(self, p):
+        name = p if isinstance(p, str) else p.get_name()
+        if name == "changing": return
+        if name == "props":
+            self.changing = True
+            title = self.props.get("media.name", "") or self.props.get("application.name", "") or self.props.get("node.description", "") or self.props.get("node.name", "")
+            if self.title != title:
+                self.title = title
+            app = self.props.get("application.id", "") or self.props.get("pipewire.access.portal.app_id", "")
+            app = DesktopApp.list.get_model()[app + ".desktop"] if app else None
+            icon = ""
+            if app:
+                app.bind_property("display-icon", self, "display-icon", DEFAULT_BIND)
+                icon = app.display_icon
+            elif "device.icon-name" in self.props:
+                icon = Gio.ThemedIcon.new_with_default_fallbacks(self.props["device.icon-name"])
+            else:
+                if self.media_class == "Stream/Output/Audio":
+                    icon = "audio-x-generic"
+                if self.media_class == "Stream/Input/Audio":
+                    icon = "audio-headphones"
+                if self.media_class == "Audio/Sink":
+                    icon = "audio-headphones"
+                if self.media_class == "Audio/Source":
+                    icon = "microphone"
+            if self.display_icon != icon:
+                self.display_icon = icon
+            self.changing = False
+            return
+        if name == "params":
+            self.changing = True
+            if self.device:
+                routes = self.device.params.get("Route", [])
+                p = next((r.get("props", {}) for r in routes if r.get("direction") == ("Output" if self.media_class == "Audio/Sink" else "Input")), {})
+            else:
+                p = next(iter(self.params.get("Props", [])), {})
+            mute = p.get("mute", False)
+            if self.mute != mute:
+                self.mute = mute
+            channels, channel_map = p.get("channelVolumes", []), set(p.get("channelMap", []))
+            volumes = dict(zip(channel_map, channels)) if channels else None
+            if set(i.name for i in (self.channels or [])) == channel_map and volumes:
+                for k, v in volumes.items():
+                    i = self.channels[k]
+                    i.changing = True
+                    i.value = max(0.0, v) ** (1 / 3)
+                    i.changing = False
+            else:
+                for i in (self.channels or []):
+                    i.changing = True
+                    i.node = None
+                    i.changing = False
+                self.channels = List(Channel, "name", [{"name": k, "value": max(0.0, v) ** (1 / 3), "node": self} for k, v in volumes.items()]) if volumes else None
+                l = all(i.value == self.channels[0].value for i in self.channels) if self.channels else False
+                if self.locked != l:
+                    self.locked = l
+            self.changing = False
+            return
+        if self.changing: return
+        if name == "mute": Spawner(f"pw-cli set-param {self.id} Props '{{ mute = {'true' if self.mute else 'false'} }}'")
+        if name == "default" and self.media_class in ("Audio/Source", "Audio/Sink") and self.default: Spawner(f"pw-metadata -n default 0 default.audio.{self.media_class.rsplit('/', 1)[-1].lower()} '{{\"name\":\"{self.name}\"}}' Spa:String:JSON")
+
+    @staticmethod
+    def default_bind(b, v):
+        self = b.get_property("target")
+        self.changing = True
+        v = v == self.name
+        Task.invoke(setattr, self, "changing", False)
+        return v
+
+    @staticmethod
+    def to_string(self): return Gtk.StringObject.new(self.title)
+
+    @staticmethod
+    def filter(i): return isinstance(i, PipewireNode)
+
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+
+for k, v in {"recording": "Stream/Input/Audio", "playback": "Stream/Output/Audio", "output": "Audio/Sink", "input": "Audio/Source"}.items(): setattr(PipewireNode, k, Gtk.FilterListModel(filter=Gtk.StringFilter(search=v, match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipewireObject, None, "media-class")), model=PipewireNode.list))
+
+PipewireNode.recordable = Gtk.FilterListModel(filter=Gtk.BoolFilter(expression=Gtk.PropertyExpression.new(PipewireNode, None, "can-link")), model=PipewireNode.list)
+PipewireNode.recordable_options = Gtk.FlattenListModel.new(List(Gio.ListModel, None, [Gtk.StringList.new(["None"]), Gtk.MapListModel.new(PipewireNode.recordable, PipewireNode.to_string)]))
+
+class Channel(ListObject):
+    name = GObject.Property(type=str, default="")
+    node = GObject.Property(type=PipewireNode)
+    value = GObject.Property(type=float, minimum=0.0, default=0.0, maximum=20.0)
+    changing = GObject.Property(type=bool, default=False)
+
+    def changed(self, p):
+        name = p if isinstance(p, str) else p.get_name()
+        if name == "changing": return
+        if self.changing: return
+        if name == "value":
+            volumes = [(self.value if self.node.locked else i.value) ** 3 for i in self.node.channels]
+            volume_string = " ".join(f"{v:.6f}" for v in volumes)
+            if self.node.device:
+                routes = self.node.device.params.get("Route", [])
+                route = next((r for r in routes if r.get("direction") == ("Output" if self.node.media_class == "Audio/Sink" else "Input")), None)
+                if route: Spawner(f"pw-cli set-param {self.node.device.id} Route '{{ index = {route['index']}, device = {route['device']}, props = {{ channelVolumes = [ {volume_string} ] }} }}'")
+            else: Spawner(f"pw-cli set-param {self.node.id} Props '{{ channelVolumes = [ {volume_string} ] }}'")
+
+class PipewirePort(PipewireObject):
+    direction = GObject.Property(type=str)
+    node = GObject.Property(type=PipewireNode)
+
+    def __init__(self, obj):
+        super().__init__(obj)
+        self.props = self.props
+
+    def load_obj(self, obj):
+        super().load_obj(obj)
+        self.changing = True
+        self.direction = self.props.get("port.direction", "")
+        self.node = PipewireObject.objects[str(self.props["node.id"])]
+        self.name = self.props.get("port.name", "Unknown")
+        self.title = f"{self.node.title} - {self.name}"
+        self.changing = False
+
+    @staticmethod
+    def filter(i): return isinstance(i, PipewirePort)
+
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+
+PipewirePort.input = Gtk.FilterListModel(filter=Gtk.StringFilter(search="in", match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipewirePort, None, "direction")), model=PipewirePort.list)
+
+class PipewireLink(PipewireObject):
+    input_port = GObject.Property(type=PipewirePort)
+    input_node = GObject.Property(type=PipewireNode)
+    output_port = GObject.Property(type=PipewirePort)
+    output_node = GObject.Property(type=PipewireNode)
+
+    def __init__(self, obj):
+        super().__init__(obj)
+
+    def load_obj(self, obj):
+        super().load_obj(obj)
+        self.changing = True
+        info = obj.get("info", {}) or {}
+        for i in ("out", "in"):
+            setattr(self, f"{i}put_port", PipewireObject.objects[str(info.get(f"{i}put-port-id"))])
+            setattr(self, f"{i}put_node", PipewireObject.objects[str(info.get(f"{i}put-node-id"))])
+        self.title = f"{self.output_port.name} → {self.input_port.title}"
+        self.changing = False
+
+    @staticmethod
+    def filter(i): return isinstance(i, PipewireLink)
+
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+
+class PipewireTag(Tag):
+    @staticmethod
+    def remove(b):
+        tag = b.get_ancestor(Tag)
+        item = b.get_ancestor(ListItem).item
+        n = [i for i in tag.get_parent()].index(tag)
+        Spawner(f"pw-cli destroy {item.links_model.get_item(n).id}")
+
+class PipewireItem:
+    def __init__(self, actions=True, mute=True, volume=True, link=True, model=True):
+        super().__init__(child=Gtk.Box(css_name="content", hexpand=True))
+        self.image = Gtk.Image(valign=Gtk.Align.CENTER)
+        self.image.add_css_class("icon")
+        self.get_child().append(self.image)
+        box = Gtk.Box(hexpand=True, valign=Gtk.Align.CENTER, orientation=Gtk.Orientation.VERTICAL)
+        self.get_child().append(box)
+        self.title = Gtk.Label(css_name="title", halign=Gtk.Align.START, ellipsize=Pango.EllipsizeMode.END)
+        if actions:
+            b = Gtk.Box(hexpand=True)
+            b.append(self.title)
+            box.append(b)
+            self.actions = Gtk.Box(css_name="actions", halign=Gtk.Align.END, hexpand=True)
+            b.append(self.actions)
+        else:
+            box.append(self.title)
+        if actions and mute:
+            self.mute = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], tooltip_text="Mute", icon_name="audio-volume-muted")
+            self.actions.append(self.mute)
+        if volume:
+            self.volume = Adw.Bin(css_name="volume")
+            box.append(self.volume)
+            if actions:
+                self.lock = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], icon_name="padlock-closed-symbolic", tooltip_text="Lock Channels")
+                self.actions.append(self.lock)
+        if link:
+            self.link = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], icon_name="insert-link-symbolic", tooltip_text="Link")
+            self.actions.prepend(self.link)
+            self.links = TagRow(title="Links", tag_class=PipewireTag)
+            group = Adw.PreferencesGroup()
+            self.from_combo = Adw.ComboRow(title="From", expression=Gtk.PropertyExpression.new(PipewireObject, None, "name"))
+            t = Adw.ComboRow(title="To", expression=Gtk.PropertyExpression.new(PipewireObject, None, "title"), model=PipewirePort.input)
+            for i in (self.from_combo, t):
+                group.add(i)
+                PipewireItem.model_wrap(i)
+            self.links.prompt = Prompt(callback=PipewireItem.do_add_link, heading="New Link", extra_child=group)
+            self.links.prompt.tagrow = self.links
+            group = Adw.PreferencesGroup()
+            group.add(self.links)
+            revealer = Gtk.Revealer(child=group)
+            self.link.bind_property("active", revealer, "reveal-child", DEFAULT_BIND)
+            box.append(revealer)
+        if model:
+            self.model = Gtk.DropDown(visible=False)
+            self.actions.append(self.model)
+            self.__class__.model_wrap(self.model)
+            self.model.connect("notify::model", self.__class__.dropdown_model_changed)
+
+    @staticmethod
+    def model_wrap(w, *_):
+        w.connect("notify::selected-item", PipewireItem.try_model_wrap)
+        if isinstance(w, Gtk.DropDown):
+            w = w.get_template_child(Gtk.DropDown, "button_item")
+        if isinstance(w, Adw.ComboRow):
+            w = w.get_template_child(Adw.ComboRow, "current")
+        w.connect("map", PipewireItem.try_model_wrap)
+        PipewireItem.try_model_wrap(w)
+
+    @staticmethod
+    def try_model_wrap(w, *_): Task.invoke(PipewireItem.do_model_wrap, w)
+
+    @staticmethod
+    def do_model_wrap(w, *_):
+        if isinstance(w, Gtk.DropDown):
+            w = w.get_template_child(Gtk.DropDown, "button_item")
+        if isinstance(w, Adw.ComboRow):
+            w = w.get_template_child(Adw.ComboRow, "current")
+        while w.get_first_child():
+            w = w.get_first_child()
+        if isinstance(w, Gtk.Label): w.set_properties(ellipsize=Pango.EllipsizeMode.NONE, wrap=True)
+
+    @staticmethod
+    def do_add_link(d):
+        group = d.get_extra_child()
+        f = group.get_row(0).get_selected_item()
+        t = group.get_row(1).get_selected_item()
+        Spawner(f"pw-link {f.node.id}:{f.id} {t.node.id}:{t.id}")
+        d.close()
+
+    @staticmethod
+    def dropdown_model_changed(m, *_):
+        b = getattr(m, "binding", None)
+        if b: b.unbind()
+        m.binding = m.get_model().bind_property("n-items", m, "visible", DEFAULT_BIND, bool_bind) if m.get_model() else None
+
+    @staticmethod
+    def do_icon_bind(b, v):
+        image = b.get_property("target")
+        if isinstance(v, Gio.File): image.set_from_file(v.get_path())
+        elif isinstance(v, Gdk.Paintable): image.set_from_paintable(v)
+        elif isinstance(v, Gio.Icon): image.set_from_gicon(v)
+        elif isinstance(v, str): image.set_from_icon_name(v)
+        else: image.set_from_icon_name("image-missing")
+        return ""
+
+    @staticmethod
+    def volume_bind(b, v):
+        volume = b.get_property("target")
+        self = volume.get_ancestor(ListItem)
+        lock = getattr(self, "lock", False)
+        for i in getattr(volume, "bindings", []): i.unbind()
+        volume.bindings = []
+        box = Gtk.Box(css_name="channels", orientation=Gtk.Orientation.VERTICAL)
+        for n, i in enumerate(v or []):
+            s = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=Gtk.Adjustment.new(0, 0, 1, 0.01, 0.10, 0.00))
+            if n != 0 and lock: lock.bind_property("active", s, "visible", INVERT_BIND)
+            volume.bindings.append(i.bind_property("value", s.get_adjustment(), "value", SYNC_BIND, PipewireItem.max_volume_bind))
+            box.append(s)
+        return box
+
+    @staticmethod
+    def max_volume_bind(b, v): return min(v, 1.0)
+
+    def bind(self):
+        self.bindings.append(self.item.bind_property("title", self.title, "label", DEFAULT_BIND))
+        if getattr(self, "volume", False): self.bindings.append(self.item.bind_property("channels", self.volume, "child", DEFAULT_BIND, self.__class__.volume_bind))
+        if getattr(self, "lock", False): self.bindings.append(self.item.bind_property("locked", self.lock, "active", SYNC_BIND))
+        self.bindings.append(self.item.bind_property("display-icon", self.image, "name", DEFAULT_BIND, self.__class__.do_icon_bind))
+        if getattr(self, "mute", False): self.bindings.append(self.item.bind_property("mute", self.mute, "active", SYNC_BIND))
+        if getattr(self, "link", False):
+            self.bindings.append(self.item.bind_property("can-link", self.link, "visible", DEFAULT_BIND))
+            self.bindings.append(self.item.bind_property("input-ports", self.from_combo, "model", DEFAULT_BIND))
+            self.bindings.append(self.item.bind_property("links", self.links, "tags", SYNC_BIND))
+        if getattr(self, "model", False):
+            self.bindings.append(self.item.bind_property("model", self.model, "model", DEFAULT_BIND))
+            self.bindings.append(self.item.bind_property("selected", self.model, "selected", SYNC_BIND))
+
+class PipewireStreamItem(PipewireItem, ListItem):
+    def __init__(self): super().__init__()
+
+    def bind(self): super().bind()
+
+class PipewireAudioItem(PipewireItem, ListItem):
+    def __init__(self):
+        super().__init__()
+        self.default = Button(css_classes=["small", "flat", "circular"], t=Gtk.ToggleButton, icon_name="emblem-default", tooltip_text="Default")
+        self.actions.prepend(self.default)
+
+    def bind(self):
+        super().bind()
+        self.bindings.append(self.item.bind_property("default", self.default, "active", SYNC_BIND))
+
+class PipewireDeviceItem(PipewireItem, ListItem):
+    def __init__(self):
+        super().__init__(mute=False, volume=False, link=False)
+
+class PipewireManager(Adw.Bin):
+    default_audio_sink = GObject.Property(type=str)
+    default_audio_source = GObject.Property(type=str)
+    def __init__(self):
+        global PipewireManager
+        PipewireManager = self
+        page = GroupsPage()
+        super().__init__(child=page)
+        self.add_css_class("audio")
+        for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
+            group = Adw.PreferencesGroup()
+            for i in g:
+                r = Adw.ExpanderRow(title=i.title())
+                view = Gtk.ListView(show_separators=True, model=Gtk.NoSelection())
+                view.set_factory(getattr(PipewireStreamItem if n == 0 else PipewireAudioItem if n == 1 else PipewireDeviceItem, "factory"))
+                view.set_css_classes(["separators"])
+                o = Gtk.Overlay(css_name="class", child=view)
+                s = Gtk.Label(label=f"No {i.title().rstrip('s')}s", css_classes=["heading"])
+                view.get_model().bind_property("n-items", s, "visible", DEFAULT_BIND, invert_bool_bind)
+                o.add_overlay(s)
+                row = Adw.PreferencesRow(selectable=False, activatable=False, focusable=False, child=o)
+                r.add_row(row)
+                view.get_model().set_model(PipewireDevice.list if i == "devices" else getattr(PipewireNode, i))
+                group.add(r)
+            page.add(group)
+        self.decoder = JSONDecoder()
+        self.utf8_decoder = getincrementaldecoder("utf-8")()
+        self.buffer = ""
+        self.process = Popen(["pw-dump", "-m", "--no-colors", "--raw"], stdout=PIPE, stderr=DEVNULL, bufsize=0)
+        fd = self.process.stdout.fileno()
+        GLib.io_add_watch(fd, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.on_stdout)
+
+    def on_stdout(self, fd, condition):
+        if condition & GLib.IOCondition.HUP: return False
+        try:
+            chunk = read(fd, 65536)
+        except BlockingIOError: return True
+        if not chunk: return False
+        self.buffer += self.utf8_decoder.decode(chunk)
+        while self.buffer.strip():
+            self.buffer = self.buffer.lstrip()
+            try:
+                data, index = self.decoder.raw_decode(self.buffer)
+            except JSONDecodeError: break
+            self.buffer = self.buffer[index:]
+            dump = {}
+            for i in data:
+                type = i.get("type", "")
+                if not type or type in ("PipeWire:Interface:Link", "PipeWire:Interface:Device", "PipeWire:Interface:Node", "PipeWire:Interface:Port"):
+                    e = PipewireObject.objects[str(i["id"])]
+                    if e:
+                        if not type or i.get("info") == None:
+                            PipewireObject.objects.remove(e)
+                            continue
+                        e.load_obj(i)
+                        continue
+                    if not type or i.get("info") == None: continue
+                if type: dump.setdefault(type, []).append(i)
+            for i in dump.get("PipeWire:Interface:Device", []): PipewireDevice(i)
+            d = False
+            for i in dump.get("PipeWire:Interface:Node", []):
+                d = True
+                PipewireNode(i)
+            for i in dump.get("PipeWire:Interface:Metadata", []):
+                if i.get("props", {}).get("metadata.name", "") == "default":
+                    for i in i["metadata"]:
+                        if i.get("key", "") == "default.audio.sink":
+                            self.default_audio_sink = str(i["value"]["name"])
+                        if i.get("key", "") == "default.audio.source":
+                            self.default_audio_source = str(i["value"]["name"])
+            for i in dump.get("PipeWire:Interface:Port", []):
+                PipewirePort(i)
+                d = True
+            for i in dump.get("PipeWire:Interface:Link", []): PipewireLink(i)
+            if d:
+                f = PipewireNode.recordable.get_filter()
+                PipewireNode.recordable.set_filter(None)
+                PipewireNode.recordable.set_filter(f)
+        return True
+
+    @staticmethod
+    def icon_bind(b, v): return f"go-{'up' if v else 'down'}-symbolic"
+
 class App(App):
     @staticmethod
     def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
         if i == PL_ID: return Player.handle_dbus(dbus=dbus, connection=connection, sender=sender, path=path, i=i, m=m, p=p, inv=inv)
+        if m == "Controllers": Settings.toggle_page("Controllers")
+        if m == "Audio": Settings.toggle_page("Audio")
+        if m == "Vaults": Settings.toggle_page("Vaults")
         if m == "CursorButton" and getattr(Pointer, "instance", False): Pointer.send(key=p[0], hold=p[1], release=p[2])
         if m == "CursorScroll" and getattr(Pointer, "instance", False): Pointer.scroll(x=p[0], y=p[1])
         if m == "CursorMotion" and getattr(Pointer, "instance", False): Pointer.mouse(x=p[0], y=p[1])
@@ -5796,13 +6341,24 @@ keyboard .key#Esc label { transform: scale(1.25); }
 
 .prepare-install .child > box { border-spacing: 10px; }
 .prepare-install .child > box > image { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
+
+.audio class { min-height: 50px; }
+.audio class > listview { background: none; }
+.audio class > listview > row:last-child { border: none; }
+.audio class > listview > row { padding: 0px; }
+.audio class content { border-spacing: 4px; }
+.audio class actions { padding-left: 6px; border-spacing: 6px; }
+.audio class content > box { padding: 10px 10px 10px 0px; }
+.audio class image.icon { -gtk-icon-size: 80px; padding: 8px; }
+.audio class volume scale { padding: 8px 0px 0px 0px; }
+.audio class content > box > revealer > preferencesgroup { margin-top: 8px; }
 """
 
 PL_ID = INFO["ID"].replace("Shell", "Player")
 
 SHELL_DBUS = {
     INFO["ID"]: {
-        "methods": { "Settings": {}, "Exit": {}, "Apps": {}, "ColorScheme": {}, "Palette": {}, "Clipboard": {}, "Copy": { "text": { "direction": "in", "type": "s" } }, "Paste": { "text": { "direction": "out", "type": "s" } }, "Keyboard": {}, "Key": { "key": { "direction": "in", "type": "s" }, "hold": { "direction": "in", "type": "b" }, "release": { "direction": "in", "type": "b" } }, "Player": {}, "Notifications": {}, "Screenshot": { "path": { "direction": "out", "type": "s" } }, "ScreenshotArea": { "path": { "direction": "out", "type": "s" } }, "ScreenRecord": {}, "CursorMotion": { "x": { "direction": "in", "type": "d" }, "y": { "direction": "in", "type": "d" } }, "CursorScroll": { "x": { "direction": "in", "type": "d" }, "y": { "direction": "in", "type": "d" } }, "CursorButton": { "key": { "direction": "in", "type": "s" }, "hold": { "direction": "in", "type": "b" }, "release": { "direction": "in", "type": "b" } } },
+        "methods": { "Settings": {}, "Controllers": {}, "Audio": {}, "Vaults": {}, "Exit": {}, "Apps": {}, "ColorScheme": {}, "Palette": {}, "Clipboard": {}, "Copy": { "text": { "direction": "in", "type": "s" } }, "Paste": { "text": { "direction": "out", "type": "s" } }, "Keyboard": {}, "Key": { "key": { "direction": "in", "type": "s" }, "hold": { "direction": "in", "type": "b" }, "release": { "direction": "in", "type": "b" } }, "Player": {}, "Notifications": {}, "Screenshot": { "path": { "direction": "out", "type": "s" } }, "ScreenshotArea": { "path": { "direction": "out", "type": "s" } }, "ScreenRecord": {}, "CursorMotion": { "x": { "direction": "in", "type": "d" }, "y": { "direction": "in", "type": "d" } }, "CursorScroll": { "x": { "direction": "in", "type": "d" }, "y": { "direction": "in", "type": "d" } }, "CursorButton": { "key": { "direction": "in", "type": "s" }, "hold": { "direction": "in", "type": "b" }, "release": { "direction": "in", "type": "b" } } },
      },
     PL_ID: {
         "methods": { "Backward": {}, "Forward": {}, "Play": {}, "Pause": {}, "PlayPause": {}, "Shift": {}, "Unshift": {}, "Loop": {}, "Shuffle": {}, "VolumeDown": {}, "VolumeUp": {}, "Next": {}, "Previous": {} }
@@ -5838,14 +6394,15 @@ def main():
     if Settings.portals:
         PORTAL_DBUS = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
         PERMISSION_STORE_DBUS = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
+        d = f"{INFO['ID']}.desktop"
         if not FLATPAK_ID:
             try:
                 Install.do_desktop(INFO)
-                default_browser = Spawner("xdg-settings get default-web-browser").output.strip()
-                d = f"{INFO['ID']}.desktop"
-                if default_browser != d: Spawner(f"/usr/bin/xdg-settings set default-web-browser {d}")
-            except:
-                SESSION = False
+                if Spawner("/usr/bin/xdg-settings get default-web-browser").output.strip() != d: Spawner(f"/usr/bin/xdg-settings set default-web-browser {d}")
+            except: pass
+        try:
+            for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
+        except: pass
     try:
         SESSION = Gio.bus_get_sync(Gio.BusType.SESSION)
     except:
