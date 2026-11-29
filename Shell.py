@@ -553,7 +553,6 @@ class Wayland:
         Wayland.registry.dispatcher(Wayland.registry_dispatcher)
         Wayland.interfaces = {}
         Gdk.Display.get_default().sync()
-        Clipboard()
         global layer_shell
         if layer_shell and "zwlr_layer_shell_v1" in Wayland.interfaces:
             if Settings.wallpaper: Wallpaper()
@@ -1953,7 +1952,7 @@ class Notification(ListObject):
         super().__init__(app=app, title=title, description=description, display=display)
         self.__class__.list.prepend(self)
         if len(self.__class__.list) > 30: self.__class__.list.remove(31)
-        if not (getattr(Notifications, "instance", False) and Notifications.instance.get_mapped() or Notifications.instance.do_not_disturb):
+        if not (Notifications.get_mapped() or Notifications.do_not_disturb):
             for i in NotificationPopup.get_all(): Task.invoke(i.close)
             Task.invoke(NotificationPopup, self)
 
@@ -2022,33 +2021,32 @@ class NotificationPopup(Adw.ApplicationWindow):
     @staticmethod
     def get_all(): return [i for i in Gtk.Window.list_toplevels() if isinstance(i, NotificationPopup)]
 
-class Notifications(Window):
+class Notifications(Gtk.Overlay):
     do_not_disturb = GObject.Property(type=bool, default=False)
     pause = GObject.Property(type=bool, default=False)
     def __init__(self):
+        global Notifications
+        Notifications = self
         super().__init__()
-        DBUS(NOTIFICATION_DBUS, NF_ID, DBUS.path(NF_ID), Notification.handle_dbus)
         view = Gtk.ListView(model=Gtk.NoSelection(model=Notification.list), factory=NotificationItem.factory)
         view.set_css_classes([])
-        overlay = Gtk.Overlay(child=Gtk.ScrolledWindow(child=view))
+        self.set_child(Gtk.ScrolledWindow(child=view))
         self.do_not_disturb = DataSetting["Do Not Disturb"] or False
         self.connect("notify::do-not-disturb", self.__class__.dnd_changed)
         self.pause =  DataSetting["Notifications Pause"] or False
         self.connect("notify::pause", self.__class__.pause_changed)
         empty = Adw.StatusPage(title="Empty", icon_name="preferences-system-notifications-symbolic")
         Notification.list.bind_property("n-items", empty, "visible", DEFAULT_BIND, invert_bool_bind)
-        overlay.add_overlay(empty)
-        self.set_content(Adw.ToolbarView(content=overlay))
-        header = Adw.HeaderBar()
+        self.add_overlay(empty)
+        self.add_css_class("notifications")
+
+    def setup_header(self, header):
         for i in (Button(callback=Notification.remove_all, tooltip_text="Clear All", icon_name="edit-clear-all", css_classes=("flat", "circular", "destructive-action",)),): header.pack_end(i)
         for i in (Button(t=Gtk.ToggleButton, tooltip_text="Do Not Disturb", icon_name="notifications-disabled", css_classes=("flat", "circular"), bindings=[(self, "do-not-disturb", None, "active", SYNC_BIND)]), Button(t=Gtk.ToggleButton, css_classes=("flat",), tooltip_text="Pause", icon_name="media-playback-pause", bindings=[(self, "pause", None, "active", SYNC_BIND)])): header.pack_start(i)
-        self.get_content().add_top_bar(header)
-        self.set_properties(title=self.__class__.__name__, hide_on_close=True, default_width=360, default_height=364)
-        self.__class__.instance = self
 
     @staticmethod
     def dnd_changed(self, p):
-         DataSetting["Do Not Disturb"] = self.do_not_disturb
+        DataSetting["Do Not Disturb"] = self.do_not_disturb
 
     @staticmethod
     def pause_changed(b, p):
@@ -2059,16 +2057,8 @@ class Notifications(Window):
         if v == Gdk.KEY_Escape: e.get_widget().get_root().set_visible(False)
 
     @staticmethod
-    def do():
-        self = Notifications.instance
-        if self.get_mapped(): self.set_visible(False)
-        else: self.present()
-        for i in NotificationPopup.get_all(): i.close()
-
-    @staticmethod
     def add(inv=None, n=None):
-        self = Notifications.instance
-        if self.pause: return
+        if Notifications.pause: return
         app_name, replaces, app_icon, summary, body, actions, hints, expire = n
         v = hints.get("image-data", False) or hints.get("image-path", False) or app_icon
         p = None
@@ -2106,12 +2096,11 @@ class ClipboardData(ListObject):
     @staticmethod
     def remove_all(*_):
         l = [i for i in ClipboardData.list]
-        if getattr(Clipboard, "instance", False) and Clipboard.instance.masonry:
-            for i in [i for i in Clipboard.instance.masonry]:
-                if i.get_mapped():
-                    i.data.mimetypes = None
-                    if i.data in l: l.remove(i.data)
-                    Clipboard.instance.masonry.remove(i)
+        for i in [i for i in (Clipboard.masonry or [])]:
+            if i.get_mapped():
+                i.data.mimetypes = None
+                if i.data in l: l.remove(i.data)
+                Clipboard.masonry.remove(i)
         Task.invoke(ClipboardData.list.replace, l)
 
     def save(self):
@@ -2119,7 +2108,7 @@ class ClipboardData(ListObject):
         d = Gtk.ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER, child=Gtk.DropDown(model=Gtk.StringList.new(l)))
         p = Prompt(heading="Save", extra_child=d, callback=self.__class__.try_save, confirm_callback=False)
         p.data = self
-        p.present(getattr(Clipboard, "instance", None))
+        p.present(Clipboard.get_root())
 
     @staticmethod
     def try_save(d, r):
@@ -2127,7 +2116,7 @@ class ClipboardData(ListObject):
         if not data: return
         del d.data
         l = list(data.mimetypes.keys())[d.get_extra_child().get_child().get_child().get_selected()]
-        Gtk.FileDialog(initial_name="clipboard").save(getattr(Clipboard, "instance", None), None, data.__class__.do_save, data.mimetypes[l])
+        Gtk.FileDialog(initial_name="clipboard").save(Clipboard.get_root(), None, data.__class__.do_save, data.mimetypes[l])
 
     @staticmethod
     def do_save(a, b, d):
@@ -2142,36 +2131,34 @@ class ClipboardData(ListObject):
         return self.mimetypes.get("text/plain;charset=utf-8", b"").decode()
 
     @staticmethod
-    def items_changed(*_):
-        if not getattr(Clipboard, "instance", False): return
-        Task.invoke(ClipboardData.do_items_change)
+    def items_changed(*_): Task.invoke(ClipboardData.do_items_change)
 
     def do_items_change():
-        s = (Clipboard.instance.search or "").lower()
+        s = (Clipboard.search or "").lower()
         l = []
         for i in ClipboardData.list:
             if not s or s in i.get_search_term(): l.append(i)
-        for i in [i for i in Clipboard.instance.masonry]:
+        for i in [i for i in Clipboard.masonry]:
             if not i.data or not i.data in ClipboardData.list:
                 i.data = None
-                Clipboard.instance.masonry.remove(i)
-        if Clipboard.instance.get_mapped():
-            c = [i for i in Clipboard.instance.masonry]
-            Clipboard.instance.masonry.remove_all()
+                Clipboard.masonry.remove(i)
+        if Clipboard.get_mapped():
+            c = [i for i in Clipboard.masonry]
+            Clipboard.masonry.remove_all()
             for i in l:
                 existing = next((it for it in c if it.data == i), False)
                 if existing: c.remove(existing)
                 else:
                     existing = ClipboardItem(i)
                 existing.set_visible(True)
-                Clipboard.instance.masonry.add(existing)
+                Clipboard.masonry.add(existing)
                 existing.queue_resize()
                 existing.queue_draw()
             for i in c:
                 i.set_visible(False)
-                Clipboard.instance.masonry.add(i)
-            Clipboard.instance.do_status()
-            Task.invoke(Clipboard.instance.masonry.check_layout)
+                Clipboard.masonry.add(i)
+            Clipboard.do_status()
+            Task.invoke(Clipboard.masonry.check_layout)
 
     def do_paintable(self):
         if self.paintable: return
@@ -2179,7 +2166,7 @@ class ClipboardData(ListObject):
             self.paintable = MediaStream(data=self.mimetypes["image/png"])
         except:
             self.paintable = Gtk.IconPaintable.new_for_file(Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).lookup_icon("image-missing", None, -1, 1, Gtk.TextDirection.NONE, Gtk.IconLookupFlags.FORCE_SYMBOLIC).get_file(), 1, 1)
-        if getattr(getattr(Clipboard, "instance", None), "masonry", None): Task.invoke(Clipboard.instance.masonry.check_layout)
+        Task.invoke(Clipboard.masonry.check_layout)
 
 ClipboardData.list = List(ClipboardData, list=True)
 
@@ -2266,7 +2253,7 @@ class ClipboardItem(Gtk.Overlay):
         self = b.get_ancestor(ClipboardItem)
         if self and self.data: self.data.save()
 
-class Clipboard(Window):
+class Clipboard(Gtk.Overlay):
     list = []
     masonry = GObject.Property(type=Masonry)
     empty = GObject.Property(type=Adw.StatusPage)
@@ -2279,6 +2266,21 @@ class Clipboard(Window):
     instance = None
 
     def __init__(self):
+        global Clipboard
+        Clipboard = self
+        super().__init__()
+        self.masonry = Masonry()
+        self.set_child(self.masonry)
+        self.pause = DataSetting["Clipboard Pause"] or False
+        self.connect("notify::pause", self.__class__.pause_changed)
+        self.empty, self.no_results = Adw.StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), Adw.StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
+        self.add_overlay(self.empty)
+        self.add_overlay(self.no_results)
+        self.connect("notify::search", ClipboardData.items_changed)
+        self.add_css_class("clipboard")
+        self.connect("map", ClipboardData.items_changed)
+
+    def start(self):
         clipboard_backend = "ext_data_control_manager_v1" if "ext_data_control_manager_v1" in Wayland.interfaces else "zwlr_data_control_manager_v1" if "zwlr_data_control_manager_v1" in Wayland.interfaces else False
         if not Settings.clipboard:
             clipboard_backed = ""
@@ -2288,37 +2290,21 @@ class Clipboard(Window):
             WlInterface(f"{prefix}_data_control_source_v1", version=version, requests=[("offer", "s"), ("destroy", "")], events=[("send", "sh"), ("cancelled", "")])
             WlInterface(f"{prefix}_data_control_offer_v1", version=version, requests=[("receive", "sh"), ("destroy", "")], events=[("offer", "s")])
             WlInterface(f"{prefix}_data_control_device_v1", version=version, requests=[("set_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1")), ("destroy", ""), ("set_primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1"))], events=[("data_offer", "n", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("finished", ""), ("primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1"))])
-            self.__class__.data_control_manager = Wayland.registry.bind(WlInterface(f"{prefix}_data_control_manager_v1", version=version, requests=[("create_data_source", "n", WlInterface.types(f"{prefix}_data_control_source_v1")), ("get_data_device", "no", WlInterface.types(f"{prefix}_data_control_device_v1", "seat")), ("destroy", "")]), *Wayland.interfaces[clipboard_backend])
-            seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
-            self.__class__.data_control_device = self.__class__.data_control_manager.get_data_device(seat)
-            self.__class__.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
-        else: return
-        super().__init__()
-        self.__class__.instance = self
-        self.masonry = Masonry()
-        overlay = Gtk.Overlay(child=self.masonry)
-        self.pause = DataSetting["Clipboard Pause"] or False
-        self.connect("notify::pause", self.__class__.pause_changed)
-        self.empty, self.no_results = Adw.StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), Adw.StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
-        overlay.add_overlay(self.empty)
-        overlay.add_overlay(self.no_results)
-        self.set_content(Adw.ToolbarView(content=overlay))
-        header = Adw.HeaderBar()
-        for i in (Button(callback=ClipboardData.remove_all, tooltip_text="Clear All", icon_name="edit-clear-all-symbolic", css_classes=("flat", "circular", "destructive-action",)),): header.pack_end(i)
-        self.get_content().add_top_bar(header)
+            self.data_control_manager = Wayland.registry.bind(WlInterface(f"{prefix}_data_control_manager_v1", version=version, requests=[("create_data_source", "n", WlInterface.types(f"{prefix}_data_control_source_v1")), ("get_data_device", "no", WlInterface.types(f"{prefix}_data_control_device_v1", "seat")), ("destroy", "")]), *Wayland.interfaces[clipboard_backend])
+            self.data_control_device = self.data_control_manager.get_data_device(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
+            self.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
+            self.data_control_device.set_selection(None)
+            self.data_control_device.set_primary_selection(None)
+            Gdk.Display.get_default().sync()
+
+    def setup_header(self, header):
         search = Gtk.SearchEntry(placeholder_text="Search")
-        search.bind_property("text", self, "search", SYNC_BIND)
-        self.connect("notify::search", ClipboardData.items_changed)
+        self.bind_property("search", search, "text", SYNC_BIND)
+        toolbar = header.get_ancestor(Adw.ToolbarView)
         search_bar = Gtk.SearchBar(child=search, key_capture_widget=self)
-        self.get_content().add_top_bar(search_bar)
+        toolbar.add_top_bar(search_bar)
+        for i in (Button(callback=ClipboardData.remove_all, tooltip_text="Clear All", icon_name="edit-clear-all-symbolic", css_classes=("flat", "circular", "destructive-action",)),): header.pack_end(i)
         for i in (Button(t=Gtk.ToggleButton, icon_name="edit-find", tooltip_text="Search", bindings=((None, "active", search_bar, "search-mode-enabled", SYNC_BIND),)), Button(t=Gtk.ToggleButton, css_classes=("flat",), tooltip_text="Pause", icon_name="media-playback-pause", bindings=[(self, "pause", None, "active", SYNC_BIND)])): header.pack_start(i)
-        self.set_properties(title=self.__class__.__name__, hide_on_close=True, default_width=360, default_height=364)
-        self.add_action(Gio.SimpleAction.new_stateful("search", None, get_variant(False)))
-        self.lookup_action("search").bind_property("state", search_bar, "search-mode-enabled", SYNC_BIND, unpack_bind, variant_bind)
-        App.default.set_accels_for_action("win.search", ["<primary>f"])
-        Clipboard.data_control_device.set_selection(None)
-        Clipboard.data_control_device.set_primary_selection(None)
-        Gdk.Display.get_default().sync()
 
     def do_status(self):
         self.empty.set_visible(not self.search and len(ClipboardData.list) == 0)
@@ -2327,14 +2313,6 @@ class Clipboard(Window):
     @staticmethod
     def pause_changed(self, p):
         DataSetting["Clipboard Pause"] = self.pause
-
-    @staticmethod
-    def do():
-        if not Clipboard.instance: return
-        if Clipboard.instance.get_mapped(): Clipboard.instance.set_visible(False)
-        else:
-            Clipboard.instance.present()
-            Task.invoke(ClipboardData.items_changed)
 
     @staticmethod
     def on_drop_target_drop(e, v, x, y):
@@ -2459,7 +2437,7 @@ class Clipboard(Window):
             mimetypes = {}
         if mimetypes and not any(mimetypes.values()):
             mimetypes = {}
-        if mimetypes and not (getattr(Clipboard, "instance", False) and Clipboard.instance.pause):
+        if mimetypes and not Clipboard.pause:
             e = next((i for i in ClipboardData.list if i.mimetypes and i.mimetypes == mimetypes), False)
             if e: return Task.invoke(e.set)
             e = ClipboardData.list[0]
@@ -3690,7 +3668,7 @@ class Screenshot:
             Notification(app=INFO["ID"], title="Screenshot", description=f"{file}\ncopied to clipboard" if file else "Copied to clipboard", display=texture)
             if file:
                 file = Gio.File.new_for_path(file)
-                if getattr(Clipboard, "instance", False): Clipboard.set({"text/uri-list": file.get_uri().encode()})
+                if hasattr(Clipboard, "data_control_device"): Clipboard.set({"text/uri-list": file.get_uri().encode()})
                 else:
                     Gdk.Display.get_default().get_clipboard().set(Gdk.FileList.new_from_list([file]))
                     Gdk.Display.get_default().flush()
@@ -4358,7 +4336,7 @@ class Vaults(Adw.Bin):
 
     def setup_header(self, header): header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.new, sensitive=Vault.gocryptfs))
 
-class Controllers(Adw.Bin):
+class Controllers(Gtk.Overlay):
     def __init__(self):
         global Controllers
         Controllers = self
@@ -4366,10 +4344,8 @@ class Controllers(Adw.Bin):
         Controller.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         v = Gtk.ListView(model=Gtk.NoSelection(model=Controller.list), factory=ControllerItem.factory)
         v.set_css_classes([])
-        p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
-        p.add_overlay(status)
-        p.add_css_class("controllers")
-        super().__init__(child=p)
+        super().__init__(child=Gtk.ScrolledWindow(child=v))
+        self.add_overlay(status)
         self.add_css_class("controllers")
         v = DataSetting["Controllers Agent"]
         Settings.controllers_agent = v if v != None else True
@@ -4473,7 +4449,9 @@ class Settings(Window):
             },
         "Audio": {},
         "Controllers": {},
+        "Clipboard": {},
         "Vaults": {},
+        "Notifications": {},
         "Portal": {
             "Lockdown": ["disable_printing", "disable_save_to_disk", "disable_application_handlers", "disable_location", "disable_camera", "disable_microphone", "disable_sound_output"]
         },
@@ -4508,6 +4486,13 @@ class Settings(Window):
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
+                l = [App.default.data_folder.get_path(), "/usr/bin", "/bin"]
+                if FLATPAK_ID: l.extend(["/run/host/root/bin", "/run/host/root/usr/bin"])
+                for i in l:
+                    f = Path(i, "gocryptfs")
+                    if exists(f):
+                        Vault.gocryptfs = f
+                        break
                 p = Vaults()
                 self.popout_button(p, header)
             elif page == "Audio":
@@ -4516,11 +4501,17 @@ class Settings(Window):
             elif page == "Controllers":
                 p = Controllers()
                 self.popout_button(p, header)
+            elif page == "Notifications":
+                p = Notifications()
+                self.popout_button(p, header)
+            elif page == "Clipboard":
+                p = Clipboard()
+                self.popout_button(p, header)
             else:
                 p = GroupsPage()
-            if hasattr(p, "setup_header"): p.setup_header(header)
             toolbar.set_content(p)
             stack.add_titled(toolbar, page, page)
+            if hasattr(p, "setup_header"): p.setup_header(header)
             if page == "Portal":
                 s = Gtk.Switch()
                 self.bind_property("portals", s, "active", SYNC_BIND)
@@ -4620,8 +4611,40 @@ class Settings(Window):
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
 
-        self.__class__.instance = self
-        if not self.dbus: self.present()
+        global PORTAL_DBUS, PERMISSION_STORE_DBUS, SESSION
+        if self.portals:
+            PORTAL_DBUS = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
+            PERMISSION_STORE_DBUS = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
+            d = f"{INFO['ID']}.desktop"
+            if not FLATPAK_ID:
+                try:
+                    Install.do_desktop(INFO)
+                    if Spawner("/usr/bin/xdg-settings get default-web-browser").output.strip() != d: Spawner(f"/usr/bin/xdg-settings set default-web-browser {d}")
+                except: pass
+            try:
+                for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
+            except: pass
+        try:
+            SESSION = Gio.bus_get_sync(Gio.BusType.SESSION)
+        except:
+            SESSION = False
+        if self.polkit_agent:
+            try:
+                AUTHENTICATION_AGENT = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, bus_type=Gio.BusType.SYSTEM)
+                Gio.DBusProxy.new_sync(AUTHENTICATION_AGENT.bus, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None).call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], AUTHENTICATION_AGENT.register)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
+            except Exception as e: print("PolkitAgent:", e)
+        if GLib.getenv("NIRI_SOCKET"): Niri()
+        if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
+        if self.wayland_client: Wayland()
+        Clipboard.start()
+        if self.player_agent and SESSION: Player()
+        if self.notifications_agent: DBUS(NOTIFICATION_DBUS, NF_ID, DBUS.path(NF_ID), Notification.handle_dbus)
+        if hasattr(Vault, "list"):
+            Vault.sync_all()
+            for i in Vault.list:
+                if i.is_locked and i.prompt_at_startup: i.unlock()
+        if self.dbus: DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
+        else: self.present()
 
     def popout_button(self, content, header):
         toolbar = header.get_ancestor(Adw.ToolbarView)
@@ -4653,8 +4676,8 @@ class Settings(Window):
             header = Adw.HeaderBar()
             toolbar.add_top_bar(header)
             Settings.popout_button(content, header)
-            if hasattr(content, "setup_header"): content.setup_header(header)
             w = Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=Adw.ToastOverlay(child=toolbar))
+            if hasattr(content, "setup_header"): content.setup_header(header)
             w.connect("close-request", self.__class__.do_close_popout_window)
             w.present()
 
@@ -4722,7 +4745,6 @@ class Settings(Window):
 
     @staticmethod
     def do():
-        if not getattr(Settings, "instance", False): return
         if Settings.get_mapped(): Settings.set_visible(False)
         else: Settings.present()
 
@@ -5783,26 +5805,26 @@ class PipewireItem:
             b = Gtk.Box(hexpand=True)
             b.append(self.title)
             box.append(b)
-            self.actions = Gtk.Box(css_name="actions", halign=Gtk.Align.END, hexpand=True)
+            self.actions = Gtk.Box(css_classes=["actions", "linked"], halign=Gtk.Align.END, hexpand=True)
             b.append(self.actions)
         else:
             box.append(self.title)
         if actions and mute:
-            self.mute = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], tooltip_text="Mute", icon_name="audio-volume-muted")
+            self.mute = Button(t=Gtk.ToggleButton, tooltip_text="Mute", icon_name="audio-volume-muted")
             self.actions.append(self.mute)
         if volume:
             self.volume = Adw.Bin(css_name="volume")
             box.append(self.volume)
             if actions:
-                self.lock = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], icon_name="padlock-closed-symbolic", tooltip_text="Lock Channels")
+                self.lock = Button(callback=self.__class__.lock_toggle, bindings=[(None, "tooltip-text", None, "icon-name", DEFAULT_BIND, self.__class__.lock_icon_bind)])
                 self.actions.append(self.lock)
         if link:
-            self.link = Button(t=Gtk.ToggleButton, css_classes=["circular", "flat"], icon_name="insert-link-symbolic", tooltip_text="Link")
+            self.link = Button(t=Gtk.ToggleButton, icon_name="insert-link-symbolic", tooltip_text="Link")
             self.actions.prepend(self.link)
             self.links = TagRow(title="Links", drag=False, tag_class=PipewireTag)
             group = Adw.PreferencesGroup()
-            self.from_combo = Adw.ComboRow(title="From", expression=Gtk.PropertyExpression.new(PipewireObject, None, "name"))
-            t = Adw.ComboRow(title="To", expression=Gtk.PropertyExpression.new(PipewireObject, None, "title"), model=PipewirePort.input)
+            self.from_combo = Adw.ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipewireObject, None, "name"))
+            t = Adw.ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipewireObject, None, "title"), model=PipewirePort.input)
             for i in (self.from_combo, t):
                 group.add(i)
                 PipewireItem.model_wrap(i)
@@ -5814,10 +5836,24 @@ class PipewireItem:
             self.link.bind_property("active", revealer, "reveal-child", DEFAULT_BIND)
             box.append(revealer)
         if model:
-            self.model = Gtk.DropDown(visible=False)
+            self.model = Gtk.DropDown(show_arrow=False, enable_search=True, visible=False)
             self.actions.append(self.model)
-            self.__class__.model_wrap(self.model)
+            Task.invoke(self.__class__.model_wrap, self.model)
             self.model.connect("notify::model", self.__class__.dropdown_model_changed)
+
+    @staticmethod
+    def lock_toggle(b):
+        i = b.get_ancestor(ListItem).item
+        i.locked = not i.locked
+
+    @staticmethod
+    def lock_bind(b, v): return v == "Lock Channels"
+
+    @staticmethod
+    def lock_icon_bind(b, v): return f"padlock-{'closed' if 'Unlock' in (v or '') else 'open'}-symbolic"
+
+    @staticmethod
+    def lock_tooltip_bind(b, v): return "Unlock Channels" if v else "Lock Channels"
 
     @staticmethod
     def model_wrap(w, *_):
@@ -5876,7 +5912,7 @@ class PipewireItem:
         box = Gtk.Box(css_name="channels", orientation=Gtk.Orientation.VERTICAL)
         for n, i in enumerate(v or []):
             s = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=Gtk.Adjustment.new(0, 0, 1, 0.01, 0.10, 0.00))
-            if n != 0 and lock: lock.bind_property("active", s, "visible", INVERT_BIND)
+            if n != 0 and lock: lock.bind_property("tooltip-text", s, "visible", DEFAULT_BIND, self.__class__.lock_bind)
             volume.bindings.append(i.bind_property("value", s.get_adjustment(), "value", SYNC_BIND, PipewireItem.max_volume_bind))
             box.append(s)
         return box
@@ -5887,7 +5923,7 @@ class PipewireItem:
     def bind(self):
         self.bindings.append(self.item.bind_property("title", self.title, "label", DEFAULT_BIND))
         if getattr(self, "volume", False): self.bindings.append(self.item.bind_property("channels", self.volume, "child", DEFAULT_BIND, self.__class__.volume_bind))
-        if getattr(self, "lock", False): self.bindings.append(self.item.bind_property("locked", self.lock, "active", SYNC_BIND))
+        if getattr(self, "lock", False): self.bindings.append(self.item.bind_property("locked", self.lock, "tooltip-text", DEFAULT_BIND, self.__class__.lock_tooltip_bind))
         self.bindings.append(self.item.bind_property("display-icon", self.image, "name", DEFAULT_BIND, self.__class__.do_icon_bind))
         if getattr(self, "mute", False): self.bindings.append(self.item.bind_property("mute", self.mute, "active", SYNC_BIND))
         if getattr(self, "link", False):
@@ -5906,7 +5942,7 @@ class PipewireStreamItem(PipewireItem, ListItem):
 class PipewireAudioItem(PipewireItem, ListItem):
     def __init__(self):
         super().__init__()
-        self.default = Button(css_classes=["small", "flat", "circular"], t=Gtk.ToggleButton, icon_name="emblem-default", tooltip_text="Default")
+        self.default = Button(t=Gtk.ToggleButton, icon_name="emblem-default", tooltip_text="Default")
         self.actions.prepend(self.default)
 
     def bind(self):
@@ -6004,9 +6040,7 @@ class App(App):
     @staticmethod
     def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
         if i == PL_ID: return Player.handle_dbus(dbus=dbus, connection=connection, sender=sender, path=path, i=i, m=m, p=p, inv=inv)
-        if m == "Controllers": Settings.toggle_page("Controllers")
-        if m == "Audio": Settings.toggle_page("Audio")
-        if m == "Vaults": Settings.toggle_page("Vaults")
+        if m in ("Controllers", "Audio", "Vaults", "Notifications", "Clipboard"): Settings.toggle_popout(m)
         if m == "CursorButton" and getattr(Pointer, "instance", False): Pointer.send(key=p[0], hold=p[1], release=p[2])
         if m == "CursorScroll" and getattr(Pointer, "instance", False): Pointer.scroll(x=p[0], y=p[1])
         if m == "CursorMotion" and getattr(Pointer, "instance", False): Pointer.mouse(x=p[0], y=p[1])
@@ -6014,11 +6048,9 @@ class App(App):
         if m == "Settings": Settings.do()
         if m == "Screenshot" and layer_shell: return Screenshot.do(data=inv or False)
         if m == "ScreenshotArea" and layer_shell: return Screenshot.do(data=inv or False, interactive=True)
-        if m == "Notifications": Notifications.do()
         if m == "Exit": sys.exit()
         if m == "Key" and getattr(Keyboard, "instance", False): Keyboard.send(key=p[0], hold=p[1], release=p[2])
         if m == "Keyboard" and getattr(Keyboard, "instance", False): Keyboard.do()
-        if m == "Clipboard" and getattr(Clipboard, "instance", False): Clipboard.do()
         if m == "Copy": Clipboard.set(p[0])
         if m == "Paste":
             v = ""
@@ -6347,7 +6379,7 @@ keyboard .key#Esc label { transform: scale(1.25); }
 .audio class > listview > row:last-child { border: none; }
 .audio class > listview > row { padding: 0px; }
 .audio class content { border-spacing: 4px; }
-.audio class actions { padding-left: 6px; border-spacing: 6px; }
+.audio class .actions { margin-left: 6px; }
 .audio class content > box { padding: 10px 10px 10px 0px; }
 .audio class image.icon { -gtk-icon-size: 80px; padding: 8px; }
 .audio class volume scale { padding: 8px 0px 0px 0px; }
@@ -6382,46 +6414,7 @@ AUTHENTICATION_DBUS = {
         },}}
 
 def main():
-    l = [App.default.data_folder.get_path(), "/usr/bin", "/bin"]
-    if FLATPAK_ID: l.extend(["/run/host/root/bin", "/run/host/root/usr/bin"])
-    for i in l:
-        f = Path(i, "gocryptfs")
-        if exists(f):
-            Vault.gocryptfs = f
-            break
     Settings()
-    global PORTAL_DBUS, PERMISSION_STORE_DBUS, SESSION
-    if Settings.portals:
-        PORTAL_DBUS = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
-        PERMISSION_STORE_DBUS = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
-        d = f"{INFO['ID']}.desktop"
-        if not FLATPAK_ID:
-            try:
-                Install.do_desktop(INFO)
-                if Spawner("/usr/bin/xdg-settings get default-web-browser").output.strip() != d: Spawner(f"/usr/bin/xdg-settings set default-web-browser {d}")
-            except: pass
-        try:
-            for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
-        except: pass
-    try:
-        SESSION = Gio.bus_get_sync(Gio.BusType.SESSION)
-    except:
-        SESSION = False
-    if Settings.polkit_agent:
-        try:
-            AUTHENTICATION_AGENT = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, bus_type=Gio.BusType.SYSTEM)
-            Gio.DBusProxy.new_sync(AUTHENTICATION_AGENT.bus, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None).call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], AUTHENTICATION_AGENT.register)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
-        except Exception as e: print("PolkitAgent:", e)
-    if Settings.dbus: DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
-    if GLib.getenv("NIRI_SOCKET"): Niri()
-    if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
-    if Settings.wayland_client: Wayland()
-    if Settings.player_agent and SESSION: Player()
-    if Settings.notifications_agent: Notifications()
-    if hasattr(Vault, "list"):
-        Vault.sync_all()
-        for i in Vault.list:
-            if i.is_locked and i.prompt_at_startup: i.unlock()
     App.default.main(css=APP_CSS)
 
 if __name__ == "__main__": main()
