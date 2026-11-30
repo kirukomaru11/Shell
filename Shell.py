@@ -1240,7 +1240,7 @@ class Controller(GObject.Object):
         if name == "ps" and not v:
             self.desktop = not self.desktop
             return
-        if hasattr(Keyboard, "virtual_keyboard"): return self.keyboard_handle(Keyboard, name, v)
+        if hasattr(Keyboard, "virtual_keyboard") and Keyboard.get_mapped(): return self.keyboard_handle(Keyboard, name, v)
         if not self.desktop and hasattr(self, "emulator"):
             self.emulator.handle(name, v)
             return
@@ -1533,11 +1533,12 @@ class Pointer:
     @staticmethod
     def send(key="", hold=True, release=True):
         ok = key
-        if ok in Pointer.__class__.keycodes:
+        Pointer.get_codes()
+        if ok in Pointer.keycodes:
             n = ok
         else:
-            n = Pointer.__class__.alias(ok).upper()
-        key = Pointer.__class__.keycodes.get(n, None)
+            n = Pointer.alias(ok).upper()
+        key = Pointer.keycodes.get(n, None)
         if key == None: return print("Pointer:", ok, "not in keycodes")
         if not hasattr(Pointer, "pointer"): return
         for n in range(2):
@@ -1589,7 +1590,7 @@ class MaskKey(Key):
         for k, i in keyboard.modifiers.items():
             if not k in Keyboard.modifiers: continue
             if i.get_active():
-                current = current | Keyboard.modifiers[i.get_name()]
+                current = current | Keyboard._modifiers[i.get_name()]
                 Keyboard.send(key=i.get_name(), hold=True, release=False)
                 i.down = True
             elif getattr(i, "down", False):
@@ -1619,7 +1620,7 @@ class MaskKey(Key):
 class Keyboard(LayerShell):
     aliases = { "ctrl": "leftctrl", "super": "leftmeta", "shift": "leftshift", "alt": "leftalt", ",": "comma", ".": "dot", "-": "minus", "/": "slash", "\\": "backslash", ";": "semicolon", "=": "kpequal", "'": "apostrophe", "[": "leftbrace", "]": "rightbrace"}
 
-    modifiers = {
+    _modifiers = {
         "Shift": 0x00000001,
         "Ctrl": 0x00000004,
         "Alt": 0x00000008,
@@ -1857,18 +1858,18 @@ class Keyboard(LayerShell):
 
     @staticmethod
     def send(key="", hold=True, release=True):
-        self = Keyboard
-        if not key or not self: return
+        if not key: return
+        Keyboard.get_codes()
         ok = key
-        if key in self.__class__.keycodes:
+        if key in Keyboard.keycodes:
             n = ok
         else:
-            n = self.__class__.alias(key).upper()
+            n = Keyboard.alias(key).upper()
         m = n.replace("LEFT", "").replace("RIGHT", "").title()
-        if m in self.__class__.modifiers:
-            self.modifiers[m].set_active(hold)
+        if m in Keyboard.modifiers:
+            Keyboard.modifiers[m].set_active(hold)
             return
-        key = self.__class__.keycodes.get(n, None)
+        key = Keyboard.keycodes.get(n, None)
         if key == None: return print("Keyboard:", ok, "not in keycodes")
         if not hasattr(Keyboard, "virtual_keyboard"): return
         for n in range(2):
