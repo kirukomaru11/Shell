@@ -739,11 +739,11 @@ class Selector(LayerShell):
 class Background(LayerShell):
     clock = GObject.Property(type=Gtk.MenuButton)
     current = False
-    instance = None
 
     def __init__(self):
+        global Background
+        Background = self
         super().__init__(target=True)
-        self.__class__.instance = self
         snapshot = Gtk.Snapshot()
         rec = Graphene.Rect()
         Graphene.Rect.init(rec, 0, 0, 1, 1)
@@ -764,19 +764,14 @@ class Background(LayerShell):
         self.present()
 
     @staticmethod
-    def on_event_enter(e, x, y): Task.invoke(Wallpaper.instance.remove_css_class, "overview")
+    def on_event_enter(e, x, y): Task.invoke(Wallpaper.remove_css_class, "overview")
 
-    def do_change_clock_format(d):
-        self = Background.instance
-        if not self: return
-        self.lookup_action("clock-format").set_state(get_variant(d.get_extra_child().get_text()))
+    def do_change_clock_format(d): Background.lookup_action("clock-format").set_state(get_variant(d.get_extra_child().get_text()))
 
     def change_clock_format(*_):
-        self = Background.instance
-        if not self: return
         d = EntryPrompt(heading="Clock Format", callback=Background.do_change_clock_format)
         d.present()
-        d.get_extra_child().set_text(self.lookup_action("clock-format").get_state().unpack())
+        d.get_extra_child().set_text(Background.lookup_action("clock-format").get_state().unpack())
 
     def on_click(e, *args):
         self = e.get_widget().get_root()
@@ -794,26 +789,22 @@ class Background(LayerShell):
 
     @staticmethod
     def update_clock(*_):
-        self = Background.instance
-        if not self: return
-        if self.current: GLib.source_remove(self.current)
-        self.current = False
+        if Background.current: GLib.source_remove(Background.current)
+        Background.current = False
         mono_us = GLib.get_monotonic_time()
         us_until_next = 1e6 - (mono_us % 1e6)
         ms_until_next = max(1, us_until_next // 1e3)
-        GLib.timeout_add(ms_until_next, self.align)
+        GLib.timeout_add(ms_until_next, Background.align)
 
     @staticmethod
     def toggle_clock(*_):
-        self = Background.instance
-        if not self: return
-        s = self.lookup_action("clock").get_state().unpack()
-        if s and not self.clock:
-            self.clock = Gtk.MenuButton(css_classes=("clock",), hexpand=True, vexpand=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.START, popover=Gtk.Popover(child=Gtk.Calendar()), child=Gtk.Label())
-            self.get_content().add_overlay(self.clock)
-        if self.clock: self.clock.set_visible(s)
+        s = Background.lookup_action("clock").get_state().unpack()
+        if s and not Background.clock:
+            Background.clock = Gtk.MenuButton(css_classes=("clock",), hexpand=True, vexpand=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.START, popover=Gtk.Popover(child=Gtk.Calendar()), child=Gtk.Label())
+            Background.get_content().add_overlay(Background.clock)
+        if Background.clock: Background.clock.set_visible(s)
         if not s: return
-        self.update_clock()
+        Background.update_clock()
 
     def update(self):
         self.current = False
@@ -828,20 +819,19 @@ class Background(LayerShell):
 class Wallpaper(LayerShell):
     overlay = GObject.Property(type=Gtk.Overlay)
     before = GObject.Property(type=Adw.Bin)
-    instance = None
 
     def __init__(self):
+        global Wallpaper
+        Wallpaper = self
         super().__init__()
         WM.connect("notify::is-overview", self.__class__.overview_changed)
-        self.__class__.instance = self
         self.overlay = Gtk.Overlay(child=Adw.Bin())
         self.before = Adw.Bin(css_name="before", hexpand=True, vexpand=True)
         self.overlay.add_overlay(self.before)
         self.set_content(self.overlay)
 
     @staticmethod
-    def overview_changed(*_):
-        if Wallpaper.instance: Task.invoke(Wallpaper.instance.add_css_class if WM.is_overview else Wallpaper.instance.remove_css_class, "overview")
+    def overview_changed(*_): Task.invoke(Wallpaper.add_css_class if WM.is_overview else Wallpaper.remove_css_class, "overview")
 
 class GamepadEmulator:
     cross = 304
@@ -1250,8 +1240,7 @@ class Controller(GObject.Object):
         if name == "ps" and not v:
             self.desktop = not self.desktop
             return
-        kb = Keyboard.instance
-        if kb and kb.get_mapped(): return self.keyboard_handle(kb, name, v)
+        if hasattr(Keyboard, "virtual_keyboard"): return self.keyboard_handle(Keyboard, name, v)
         if not self.desktop and hasattr(self, "emulator"):
             self.emulator.handle(name, v)
             return
@@ -1327,13 +1316,13 @@ class Controller(GObject.Object):
                 self.comboed.add("ps")
                 self.comboed.add(name)
                 call(i=PL_ID, m="Forward")
-            elif v and Pointer.instance: Pointer.send("EXTRA")
+            elif v: Pointer.send("EXTRA")
         if name == "l1":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
                 call(i=PL_ID, m="Backward")
-            elif v and Pointer.instance: Pointer.send("SIDE")
+            elif v and Pointer: Pointer.send("SIDE")
         if name in ("up", "down", "left", "right"):
             if WM.is_overview and v and hasattr(Niri, "connection"):
                 self.comboed.add(name)
@@ -1515,8 +1504,9 @@ EventCodes.build()
 
 class Pointer:
     aliases = {}
-    instance = None
     def __init__(self):
+        global Pointer
+        Pointer = self
         if not Settings.virtual_pointer: return
         self.get_codes()
         p = "zwlr_virtual_pointer_manager_v1"
@@ -1526,7 +1516,6 @@ class Pointer:
         if Wayland.interfaces.get(p.name.decode(), (0, 0))[1] == p.version:
             seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
             self.__class__.pointer = Wayland.registry.bind(p, *Wayland.interfaces[p.name.decode()]).create_virtual_pointer(seat)
-            self.__class__.instance = self
         super().__init__()
 
     @staticmethod
@@ -1543,15 +1532,14 @@ class Pointer:
 
     @staticmethod
     def send(key="", hold=True, release=True):
-        self = Pointer.instance
-        if not self: return
         ok = key
-        if ok in self.__class__.keycodes:
+        if ok in Pointer.__class__.keycodes:
             n = ok
         else:
-            n = self.__class__.alias(ok).upper()
-        key = self.__class__.keycodes.get(n, None)
+            n = Pointer.__class__.alias(ok).upper()
+        key = Pointer.__class__.keycodes.get(n, None)
         if key == None: return print("Pointer:", ok, "not in keycodes")
+        if not hasattr(Pointer, "pointer"): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
                 Pointer.pointer.button(0, key, int(hold if n == 0 else not release))
@@ -1630,7 +1618,6 @@ class MaskKey(Key):
 
 class Keyboard(LayerShell):
     aliases = { "ctrl": "leftctrl", "super": "leftmeta", "shift": "leftshift", "alt": "leftalt", ",": "comma", ".": "dot", "-": "minus", "/": "slash", "\\": "backslash", ";": "semicolon", "=": "kpequal", "'": "apostrophe", "[": "leftbrace", "]": "rightbrace"}
-    instance = None
 
     modifiers = {
         "Shift": 0x00000001,
@@ -1678,7 +1665,8 @@ class Keyboard(LayerShell):
 
     def __init__(self):
         if not Settings.virtual_keyboard: return
-
+        global Keyboard
+        Keyboard = self
         keyboard_backend = "zwp_virtual_keyboard_manager_v1"
         vkb = keyboard_backend.replace("_manager", "")
         WlInterface(vkb, requests=[("keymap", "uhu"), ("key", "uuu"), ("modifiers", "uuuu"), ("destroy", "")])
@@ -1724,7 +1712,6 @@ class Keyboard(LayerShell):
         Keyboard.masks_transform["Shift"][","] = "<"
         Keyboard.masks_transform["Shift"]["."] = ">"
         self.keys = {}
-        self.__class__.instance = self
         self.add_css_class("view")
         self.set_properties(focus_on_click=False, default_height=-1, default_width=-1, width_request=0, height_request=0, title=self.__class__.__name__)
         i = self.get_first_child()
@@ -1837,9 +1824,9 @@ class Keyboard(LayerShell):
 
     @staticmethod
     def do():
-        if not Keyboard.instance: return
-        if Keyboard.instance.get_mapped(): Keyboard.instance.close()
-        else: Keyboard.instance.present()
+        if not hasattr(Keyboard, "virtual_keyboard"): return
+        if Keyboard.get_mapped(): Keyboard.close()
+        else: Keyboard.present()
 
     @staticmethod
     def on_click(*args):
@@ -1870,7 +1857,7 @@ class Keyboard(LayerShell):
 
     @staticmethod
     def send(key="", hold=True, release=True):
-        self = Keyboard.instance
+        self = Keyboard
         if not key or not self: return
         ok = key
         if key in self.__class__.keycodes:
@@ -1883,6 +1870,7 @@ class Keyboard(LayerShell):
             return
         key = self.__class__.keycodes.get(n, None)
         if key == None: return print("Keyboard:", ok, "not in keycodes")
+        if not hasattr(Keyboard, "virtual_keyboard"): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
                 Keyboard.virtual_keyboard.key(0, key, int(hold if n == 0 else not release))
@@ -1900,7 +1888,7 @@ class Keyboard(LayerShell):
         self.set_focus(None)
         self.set_focus(None)
         self.has_hover = True
-        if Pointer.instance:
+        if hasattr(Pointer, "pointer"):
             Pointer.pointer.button(0, Pointer.keycodes["LEFT"], 0)
             Gdk.Display.get_default().flush()
         Adw.Window.present(self)
@@ -1917,9 +1905,8 @@ class Keyboard(LayerShell):
 
     @staticmethod
     def dispatcher(proxy, event, args):
-        if not Keyboard.instance: return
-        if event == "enter" and Keyboard.instance.showk.get_state().unpack(): Keyboard.instance.present()
-        if event == "leave" and Keyboard.instance.hidek.get_state().unpack(): Keyboard.instance.close()
+        if event == "enter" and Keyboard.showk.get_state().unpack(): Keyboard.present()
+        if event == "leave" and Keyboard.hidek.get_state().unpack(): Keyboard.close()
 
 Keyboard.masks_transform["Shift"]["'"] = '"'
 
@@ -2263,7 +2250,6 @@ class Clipboard(Gtk.Overlay):
     pause = GObject.Property(type=bool, default=False)
 
     drop_target_gtypes = (Gdk.RGBA, Gdk.Texture, Gdk.FileList, Gio.File, str)
-    instance = None
 
     def __init__(self):
         global Clipboard
@@ -2642,7 +2628,7 @@ class DesktopApp(ListObject):
 
     def launch(self, uris=None):
         uris = uris or []
-        if Apps.instance and Apps.instance.get_mapped(): Apps.instance.set_visible(False)
+        if Apps.get_mapped(): Apps.set_visible(False)
         command = GLib.shell_parse_argv(self.command)
         if not command[0]: return
         command = command[1]
@@ -2855,7 +2841,6 @@ class AppEditor(Window):
         self.close()
 
 class Apps(LayerShell):
-    instance = None
     drop_target_gtypes = (DesktopApp,)
 
     search = GObject.Property(type=Gtk.SearchEntry)
@@ -2869,9 +2854,10 @@ class Apps(LayerShell):
     hidden_filter = Gtk.BoolFilter(invert=True, expression=Gtk.PropertyExpression.new(DesktopApp, None, "hidden"))
 
     def __init__(self):
+        global Apps
+        Apps = self
         super().__init__(layer=("OVERLAY" if hasattr(Wayfire, "connection") else "TOP"), target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
         LastUsed.list = List(LastUsed, unique="mimetype", static=True, list=App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
-        self.__class__.instance = self
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
@@ -2908,30 +2894,27 @@ class Apps(LayerShell):
 
     @staticmethod
     def do_hidden(*_):
-        self = Apps.instance
-        if not self: return
-        while self.filters.get_n_items() > 1: self.filters.remove(1)
-        if not self.lookup_action("show-hidden").get_state().unpack(): self.filters.append(self.__class__.hidden_filter)
+        while Apps.filters.get_n_items() > 1: Apps.filters.remove(1)
+        if not Apps.lookup_action("show-hidden").get_state().unpack(): Apps.filters.append(Apps.hidden_filter)
 
     @staticmethod
     def selection_activate(g, p): g.get_model().get_item(p).launch()
 
     @staticmethod
     def overview_changed(*_):
-        if Apps.instance and Apps.instance.get_mapped() and WM.is_overview: Task.invoke(Apps.instance.set_visible, False)
+        if Apps.get_mapped() and WM.is_overview: Task.invoke(Apps.set_visible, False)
 
     @staticmethod
     def act(a, b):
         b = b.unpack().strip("'")
-        self = Apps.instance
-        i = self.context_widget
+        i = Apps.context_widget
         if b == "Reload": DesktopApp.update()
         if b == "Open": i.item.launch()
         if b.lower().endswith("hide"):
             i.item.hidden = b == "Hide"
         if b == "Edit":
             AppEditor(i.item)
-            self.set_visible(False)
+            Apps.set_visible(False)
         if b == "Remove": DesktopApp.list.get_model().remove(i.item)
         if b == "Add New":
             l = []
@@ -2944,12 +2927,11 @@ class Apps(LayerShell):
 
     @staticmethod
     def do(*_):
-        self = Apps.instance
-        if self and self.get_mapped(): self.set_visible(False)
-        elif self:
+        if Apps.get_mapped(): Apps.set_visible(False)
+        else:
             if WM.is_overview: Niri.request("Action", {"ToggleOverview": {}})
-            self.present()
-            self.search.grab_focus()
+            Apps.present()
+            Apps.search.grab_focus()
 
     @staticmethod
     def on_click(e, *args):
@@ -3736,6 +3718,8 @@ class Player(Window):
         if SESSION: Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, Player.players[Player.current], Player.path, Player.properties_iface, None).call_sync("Set", GLib.Variant("(ssv)", (Player.player_iface, "Rate", GLib.Variant("d", value))), Gio.DBusCallFlags.NONE, 5000, None)
 
     def __init__(self):
+        global Player
+        Player = self
         self.updating = False
         self._speed = self._volume = 0.0
         super().__init__()
@@ -3776,7 +3760,6 @@ class Player(Window):
         header = Gtk.CenterBox(valign=Gtk.Align.START, start_widget=self.unshift, center_widget=Adw.WindowTitle(), end_widget=self.shift)
         self.bind_property("title", header.get_center_widget(), "title", DEFAULT_BIND)
         overlay.add_overlay(header)
-        self.__class__.instance = self
         self.__class__.player_iface = self.__class__.iface + ".Player"
         self.__class__.path = "/" + self.__class__.iface.replace(".", "/")
         if SESSION:
@@ -3810,8 +3793,8 @@ class Player(Window):
     @staticmethod
     def do():
         Player.update(force=True)
-        if Player.instance.get_mapped(): Player.instance.set_visible(False)
-        else: Player.instance.present()
+        if Player.get_mapped(): Player.set_visible(False)
+        else: Player.present()
 
     @staticmethod
     def on_name_owner_changed(conn, sender, signal, path, iface, params):
@@ -3828,15 +3811,15 @@ class Player(Window):
         Task.invoke(Player.update)
 
     @staticmethod
-    def finish_func(paintable): Player.instance.cover.set_paintable(paintable)
+    def finish_func(paintable): Player.cover.set_paintable(paintable)
 
     @staticmethod
     def properties_changed(*args): Task.invoke(Player.update)
 
     @staticmethod
     def update(*_, force=False):
-        if not force and not Player.instance.get_mapped(): return
-        self = Player.instance
+        if not force and not Player.get_mapped(): return
+        self = Player
         self.empty.set_visible(not bool(Player.players))
         if self.empty.get_visible(): return
         current = Player.players[Player.current]
@@ -6067,8 +6050,7 @@ class App(App):
 
     @staticmethod
     def file_open(a, files, *_):
-        if Apps.instance:
-            for i in files: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
+        for i in files: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
 
     @staticmethod
     def shutdown(a):
