@@ -1944,6 +1944,11 @@ class Notification(ListObject):
             for i in NotificationPopup.get_all(): Task.invoke(i.close)
             Task.invoke(NotificationPopup, self)
 
+    @staticmethod
+    def items_changed(*_):
+        for i in NotificationPopup.get_all():
+            if not i.get_content().get_child().item in Notification.list: i.close()
+
     def remove(self): self.__class__.list.remove(self)
 
     @staticmethod
@@ -2039,10 +2044,6 @@ class Notifications(Gtk.Overlay):
     @staticmethod
     def pause_changed(b, p):
         DataSetting["Notifications Pause"] = self.pause
-
-    @staticmethod
-    def on_key_pressed(e, v, c, s):
-        if v == Gdk.KEY_Escape: e.get_widget().get_root().set_visible(False)
 
     @staticmethod
     def add(inv=None, n=None):
@@ -2266,6 +2267,7 @@ class Clipboard(Gtk.Overlay):
         self.connect("notify::search", ClipboardData.items_changed)
         self.add_css_class("clipboard")
         self.connect("map", ClipboardData.items_changed)
+        Window.controller_init(self)
 
     def start(self):
         clipboard_backend = "ext_data_control_manager_v1" if "ext_data_control_manager_v1" in Wayland.interfaces else "zwlr_data_control_manager_v1" if "zwlr_data_control_manager_v1" in Wayland.interfaces else False
@@ -5624,7 +5626,7 @@ class PipewireNode(PipewireObject):
         if name == "changing": return
         if name == "props":
             self.changing = True
-            title = self.props.get("media.name", "") or self.props.get("application.name", "") or self.props.get("node.description", "") or self.props.get("node.name", "")
+            title = self.props.get("media.title", "") or self.props.get("media.name", "") or self.props.get("application.name", "") or self.props.get("node.description", "") or self.props.get("node.name", "")
             if title in ("Playback Stream", "Audio Stream"):
                 title = self.props.get("application.name", "")
             if self.title != title:
