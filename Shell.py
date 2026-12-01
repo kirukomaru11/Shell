@@ -5601,8 +5601,9 @@ class PipewireNode(PipewireObject):
             if p == "input": PipewireManager.bind_property("default-audio-source", self, "default", DEFAULT_BIND, self.__class__.default_bind)
             if p == "output": PipewireManager.bind_property("default-audio-sink", self, "default", DEFAULT_BIND, self.__class__.default_bind)
             self.device = PipewireObject.objects[str(self.props.get("device.id"))]
-            self.device.bind_property(p, self, "model", DEFAULT_BIND)
-            self.device.bind_property(p + "-selected", self, "selected", SYNC_BIND)
+            if self.device:
+                self.device.bind_property(p, self, "model", DEFAULT_BIND)
+                self.device.bind_property(p + "-selected", self, "selected", SYNC_BIND)
         if self.media_class == "Stream/Output/Video" and (self.title or "").startswith("shell-screencast-") and self.title.rsplit("-", 1)[-1].isdigit():
             session = self.title.rsplit("-", 1)[-1]
             session = ScreenCast.sessions.get(session, {})
@@ -5624,6 +5625,8 @@ class PipewireNode(PipewireObject):
         if name == "props":
             self.changing = True
             title = self.props.get("media.name", "") or self.props.get("application.name", "") or self.props.get("node.description", "") or self.props.get("node.name", "")
+            if title in ("Playback Stream", "Audio Stream"):
+                title = self.props.get("application.name", "")
             if self.title != title:
                 self.title = title
             app = self.props.get("application.id", "") or self.props.get("pipewire.access.portal.app_id", "")
