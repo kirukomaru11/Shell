@@ -5677,8 +5677,12 @@ class PipewireNode(PipewireObject):
             self.changing = False
             return
         if self.changing: return
-        if name == "mute": Spawner(f"pw-cli set-param {self.id} Props '{{ mute = {'true' if self.mute else 'false'} }}'")
-        if name == "default" and self.media_class in ("Audio/Source", "Audio/Sink") and self.default: Spawner(f"pw-metadata -n default 0 default.audio.{self.media_class.rsplit('/', 1)[-1].lower()} '{{\"name\":\"{self.name}\"}}' Spa:String:JSON")
+        if name == "mute":
+            if PipewireManager.wpctl: Spawner(f"wpctl set-mute {self.id} toggle")
+            else: Spawner(f"pw-cli set-param {self.id} Props '{{ mute = {'true' if self.mute else 'false'} }}'")
+        if name == "default" and self.media_class in ("Audio/Source", "Audio/Sink") and self.default:
+            if PipewireManager.wpctl: Spawner(f"wpctl set-default {self.id}")
+            else: Spawner(f"pw-metadata -n default 0 default.audio.{self.media_class.rsplit('/', 1)[-1].lower()} '{{\"name\":\"{self.name}\"}}' Spa:String:JSON")
 
     @staticmethod
     def default_bind(b, v):
@@ -5898,8 +5902,12 @@ class PipewireItem:
             s = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=Gtk.Adjustment.new(0, 0, 1, 0.01, 0.10, 0.00))
             if n != 0 and lock: lock.bind_property("tooltip-text", s, "visible", DEFAULT_BIND, self.__class__.lock_bind)
             volume.bindings.append(i.bind_property("value", s.get_adjustment(), "value", SYNC_BIND, PipewireItem.max_volume_bind))
+            s.get_adjustment().bind_property("value", s, "tooltip-text", DEFAULT_BIND, self.__class__.format_func)
             box.append(s)
         return box
+
+    @staticmethod
+    def format_func(b, v): return f"{v * 100:.0f}%"
 
     @staticmethod
     def max_volume_bind(b, v): return min(v, 1.0)
@@ -5938,6 +5946,7 @@ class PipewireDeviceItem(PipewireItem, ListItem):
         super().__init__(mute=False, volume=False, link=False)
 
 class PipewireManager(Adw.Bin):
+    wpctl = ""
     default_audio_sink = GObject.Property(type=str)
     default_audio_source = GObject.Property(type=str)
     def __init__(self):
@@ -5945,6 +5954,13 @@ class PipewireManager(Adw.Bin):
         PipewireManager = self
         page = GroupsPage()
         super().__init__(child=page)
+        l = [App.default.data_folder.get_path(), "/usr/bin", "/bin"]
+        if FLATPAK_ID: l.extend(["/run/host/root/bin", "/run/host/root/usr/bin"])
+        for i in l:
+            f = Path(i, "wpctl")
+            if exists(f):
+                PipewireManager.wpctl = f
+                break
         self.add_css_class("audio")
         for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
             group = Adw.PreferencesGroup()
