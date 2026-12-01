@@ -6229,7 +6229,7 @@ register_adapter(tuple, json_string)
 
 App(data=(DesktopApp, LastUsed, Vault, Resource, Permission, DataSetting), info=INFO, activate=nothing, shutdown=App.shutdown, command_line=App.command_line, log=False)
 
-App.default.add_main_option("install-portal", "i", GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Enable verbose output", None)
+App.default.add_main_option("install-portal", "i", GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Install Desktop Portal to \"/usr/share/xdg-desktop-portal/portals\"", None)
 
 VALUE = r"(?:#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})|rgb\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*\)|rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(?:0|1|0?\.\d+)\s*\)|hsl\(\s*\d{1,3}(?:\.\d+)?\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*\d{1,3}(?:\.\d+)?%\s*\)|hsla\(\s*\d{1,3}(?:\.\d+)?\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*(?:0|1|0?\.\d+)\s*\))"
 COLOR = Regex(VALUE)
