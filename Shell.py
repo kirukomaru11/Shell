@@ -173,22 +173,8 @@ PORTAL_DBUS.update(PERMISSION_STORE_DBUS)
 
 import sys
 
-def install_portal():
-    try:
-        name = INFO["ID"].rsplit(".", 1)[-1]
-        t = f"[portal]\nDBusName=org.freedesktop.impl.portal.desktop.{name}\nInterfaces="
-        t += ";".join([i for i in PORTAL_DBUS if not i.endswith(("Request", "Session"))])
-        with open((ROOT + f"/usr/share/xdg-desktop-portal/portals/{name}.portal").replace("//", "/"), "w") as f: f.write(t)
-    except Exception as e: print("Couldn't install portal:", e)
-
 from os import environ
 environ["GDK_DEBUG"] = "no-portals"
-
-ROOT = "/run/host/root" if environ.get("FLATPAK_ID", False) else "/"
-
-if sys.argv and sys.argv[-1] == "--install-portal":
-    install_portal()
-    sys.exit()
 
 from os import SEEK_SET, O_WRONLY, O_NONBLOCK, O_RDWR, O_CLOEXEC, O_RDONLY, WNOHANG
 from os import open as os_open, fdopen, devnull, fork, setsid, dup2, set_blocking, pipe, read, write, lseek, close, execvp, waitpid
@@ -216,7 +202,6 @@ except ModuleNotFoundError:
 from io import FileIO
 from re import compile as Regex
 from ast import literal_eval
-from pty import fork as pty_fork
 from json import loads as json, dumps as json_string, JSONDecoder, JSONDecodeError
 from codecs import getincrementaldecoder
 from string import ascii_lowercase, ascii_uppercase
@@ -228,55 +213,6 @@ from sqlite3 import register_adapter
 from types import MethodType
 from colorsys import hls_to_rgb, rgb_to_hls
 from math import pi
-
-class Spawner:
-    def __init__(self, command, read_func=None, pty=False, detach=False, host=True):
-        read_func = read_func or self.__class__.read_all
-        if isinstance(command, str): command = GLib.shell_parse_argv(command)[-1]
-        if FLATPAK_ID and host:
-            command[0] = command[0].split(ROOT, 1)[-1]
-            command = ["flatpak-spawn", "--host", "--watch-bus"] + command
-        if detach:
-            self.pid = Popen(command, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True).pid
-            return
-        if pty:
-            self.pid, read_fd = pty_fork()
-            self.input_fd = read_fd
-            if self.pid == 0: execvp(command[0], command)
-        else:
-            self.process = Popen(command, stdin=PIPE, stdout=PIPE, stderr=PIPE)
-            self.pid = self.process.pid
-            self.input_fd = self.process.stdin.fileno()
-            read_fd = self.process.stdout.fileno()
-        decoder = getincrementaldecoder("utf-8")()
-        while True:
-            ready, _, _ = select([read_fd], [], [], 0.2)
-            if ready:
-                try:
-                    data = read(read_fd, 4096)
-                except OSError: break
-                if not data: break
-                if read_func:
-                    text = decoder.decode(data)
-                    if read_func(self, text): break
-                elif hasattr(self, "read"):
-                    if self.read(data.decode()): break
-            if not pty and self.process.poll() != None: break
-        if pty: close(read_fd)
-        else:
-            self.process.stdout.close()
-            self.process.stdin.close()
-        self.input_fd = None
-
-    def read_all(self, text):
-        if not hasattr(self, "output"):
-            self.output = ""
-        self.output += text
-        return False
-
-    def write(self, t=""):
-        if isinstance(t, str): t = t.encode()
-        write(self.input_fd, t + b"\n")
 
 if layer_shell:
     try:
@@ -6071,13 +6007,24 @@ class App(App):
         return inv.return_value(None) if inv else None
 
     @staticmethod
-    def file_open(a, files, *_):
-        for i in files: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
-
-    @staticmethod
     def shutdown(a):
         App.default.data.data.close()
         for i in [i for i in Controller.list]: i.remove()
+
+    @staticmethod
+    def command_line(app, cmd):
+        options = cmd.get_options_dict().end().unpack()
+        args = cmd.get_arguments()
+        for i in args[1:]: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
+        if "install-portal" in options: Task(app.install_portal).start()
+        return 0
+
+    def install_portal(self):
+        name = INFO["ID"].rsplit(".", 1)[-1]
+        t = f"[portal]\nDBusName=org.freedesktop.impl.portal.desktop.{name}\nInterfaces="
+        t += ";".join([i for i in PORTAL_DBUS.interfaces if not i.endswith(("Request", "Session"))])
+        Spawner(["pkexec", "tee", f"/usr/share/xdg-desktop-portal/portals/{name}.portal"], read_func=print_args, input=t)
+        return 0
 
     @staticmethod
     def default_show_about(*_):
@@ -6276,13 +6223,13 @@ class Portal:
         print("Portal:", i, m, p)
         if inv: inv.return_value(None)
 
-Install.extra = install_portal
-
 register_adapter(dict, json_string)
 register_adapter(list, json_string)
 register_adapter(tuple, json_string)
 
-App(data=(DesktopApp, LastUsed, Vault, Resource, Permission, DataSetting), info=INFO, activate=nothing, file_open=App.file_open, shutdown=App.shutdown, log=False)
+App(data=(DesktopApp, LastUsed, Vault, Resource, Permission, DataSetting), info=INFO, activate=nothing, shutdown=App.shutdown, command_line=App.command_line, log=False)
+
+App.default.add_main_option("install-portal", "i", GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Enable verbose output", None)
 
 VALUE = r"(?:#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})|rgb\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*\)|rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(?:0|1|0?\.\d+)\s*\)|hsl\(\s*\d{1,3}(?:\.\d+)?\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*\d{1,3}(?:\.\d+)?%\s*\)|hsla\(\s*\d{1,3}(?:\.\d+)?\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*(?:0|1|0?\.\d+)\s*\))"
 COLOR = Regex(VALUE)
