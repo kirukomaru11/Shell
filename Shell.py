@@ -5501,14 +5501,18 @@ class PipewireDevice(PipewireObject):
         if self.changing: return
         if name == "selected":
             i = self.params.get("EnumProfile", [{"index": 0}])[self.selected]
-            Spawner(f"pw-cli set-param {self.id} Profile '{{ index = {i['index']} }}'")
+            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-profile {self.id} {i['index']}")
+            else: Spawner(f"pw-cli set-param {self.id} Profile '{{ index = {i['index']} }}'")
         if name.startswith(("input-", "output-")) and name.endswith("-selected"):
             v = self.get_property(name)
             name = name.split("-selected", 1)[0].title()
             e = next((it for it in self.params.get("Route", []) if it["direction"] == name), False)
             i = [i for i in self.params.get("EnumRoute", []) if i["direction"] == name][v]
             device = e["device"] if e and e["device"] in i["devices"] else next(iter(i["devices"]), 0)
-            Spawner(f"pw-cli set-param {self.id} Route '{{ index = {i['index']}, device = {device}, save = true }}'")
+            v = self.get_property(name.lower())
+            node = next((i for i in PipewireNode.list if i.device == self and i.model == v), None)
+            if PipewireManager.wpctl and node: Spawner(f"{PipewireManager.wpctl} set-route {node.id} {i['index']}")
+            else: Spawner(f"pw-cli set-param {self.id} Route '{{ index = {i['index']}, device = {device}, save = true }}'")
 
     @staticmethod
     def filter(i): return isinstance(i, PipewireDevice)
@@ -5619,10 +5623,10 @@ class PipewireNode(PipewireObject):
             return
         if self.changing: return
         if name == "mute":
-            if PipewireManager.wpctl: Spawner(f"wpctl set-mute {self.id} toggle")
+            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-mute {self.id} toggle")
             else: Spawner(f"pw-cli set-param {self.id} Props '{{ mute = {'true' if self.mute else 'false'} }}'")
         if name == "default" and self.media_class in ("Audio/Source", "Audio/Sink") and self.default:
-            if PipewireManager.wpctl: Spawner(f"wpctl set-default {self.id}")
+            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-default {self.id}")
             else: Spawner(f"pw-metadata -n default 0 default.audio.{self.media_class.rsplit('/', 1)[-1].lower()} '{{\"name\":\"{self.name}\"}}' Spa:String:JSON")
 
     @staticmethod
@@ -5662,8 +5666,11 @@ class Channel(ListObject):
             if self.node.device:
                 routes = self.node.device.params.get("Route", [])
                 route = next((r for r in routes if r.get("direction") == ("Output" if self.node.media_class == "Audio/Sink" else "Input")), None)
-                if route: Spawner(f"pw-cli set-param {self.node.device.id} Route '{{ index = {route['index']}, device = {route['device']}, props = {{ channelVolumes = [ {volume_string} ] }} }}'")
-            else: Spawner(f"pw-cli set-param {self.node.id} Props '{{ channelVolumes = [ {volume_string} ] }}'")
+                if self.node.locked and PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
+                elif route: Spawner(f"pw-cli set-param {self.node.device.id} Route '{{ index = {route['index']}, device = {route['device']}, props = {{ channelVolumes = [ {volume_string} ] }} }}'")
+            else:
+                if self.node.locked and PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
+                else: Spawner(f"pw-cli set-param {self.node.id} Props '{{ channelVolumes = [ {volume_string} ] }}'")
 
 class PipewirePort(PipewireObject):
     direction = GObject.Property(type=str)
