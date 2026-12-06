@@ -489,14 +489,10 @@ class Wayland:
         Wayland.registry.dispatcher(Wayland.registry_dispatcher)
         Wayland.interfaces = {}
         Gdk.Display.get_default().sync()
-        global layer_shell
-        if layer_shell and "zwlr_layer_shell_v1" in Wayland.interfaces:
-            if Settings.wallpaper: Wallpaper()
-            if Settings.background: Background()
-            if Settings.apps: Apps()
-            Keyboard()
-        else:
-            layer_shell = False
+        if Settings.wallpaper: Wallpaper()
+        if Settings.background: Background()
+        if Settings.apps: Apps()
+        Keyboard()
         Pointer()
         ImageCopy()
 
@@ -513,17 +509,20 @@ class LayerShell(Window):
         super().__init__(css_name=css_name)
         self.set_properties(default_width=1, default_height=1, height_request=1, width_request=1, title=self.__class__.__name__, decorated=False, focusable=target, can_focus=target, can_target=target, css_classes=("shell-window",))
         l = layer_shell
-        l.init_for_window(self)
-        l.set_namespace(self, self.get_css_name())
-        l.set_layer(self, getattr(l.Layer, layer))
-        l.set_keyboard_mode(self, getattr(l.KeyboardMode, keyboard_mode))
-        l.set_exclusive_zone(self, exclusive_zone)
+        if l:
+            l.init_for_window(self)
+            l.set_namespace(self, self.get_css_name())
+            l.set_layer(self, getattr(l.Layer, layer))
+            l.set_keyboard_mode(self, getattr(l.KeyboardMode, keyboard_mode))
+            l.set_exclusive_zone(self, exclusive_zone)
+        else: self.set_properties(maximized=True)
         if not target:
             self.present()
-            self.get_surface().set_input_region(None)
-        for n, i in enumerate((l.Edge.TOP, l.Edge.RIGHT, l.Edge.LEFT, l.Edge.BOTTOM)):
-            l.set_anchor(self, i, anchor[n])
-            l.set_margin(self, i, margin[n])
+            if l: self.get_surface().set_input_region(None)
+        if l:
+            for n, i in enumerate((l.Edge.TOP, l.Edge.RIGHT, l.Edge.LEFT, l.Edge.BOTTOM)):
+                l.set_anchor(self, i, anchor[n])
+                l.set_margin(self, i, margin[n])
 
     @staticmethod
     def get_all(): return [i for i in Gtk.Window.list_toplevels() if isinstance(i, LayerShell)]
@@ -931,13 +930,12 @@ class Controller(GObject.Object):
             self.grabbed = False
 
     def __init__(self, device, addr, t):
+        super().__init__()
+        self.addr = addr
         self.sent_battery_notification = False
         self.comboed = set()
-        super().__init__()
         self.device = device
         self.type = t
-        self.addr = addr
-        if Controller.list[self.addr]: return
         if self.type == "bluetooth":
             self.report_size = 78
             self.valid_report_id = 0x11
@@ -1586,7 +1584,7 @@ class Keyboard(LayerShell):
         av = self.get_av("width")
         self._x = max(min(av, value), 0)
         l = layer_shell
-        l.set_margin(self, l.Edge.RIGHT, max(min(av, av - value), 0))
+        if l: l.set_margin(self, l.Edge.RIGHT, max(min(av, av - value), 0))
         DataSetting["Keyboard Position X"] = self._x
 
     @GObject.Property(type=int, default=0, minimum=0)
@@ -1597,7 +1595,7 @@ class Keyboard(LayerShell):
         av = self.get_av("height")
         self._y = max(min(av, value), 0)
         l = layer_shell
-        l.set_margin(self, l.Edge.BOTTOM, max(min(av, av - value), 0))
+        if l: l.set_margin(self, l.Edge.BOTTOM, max(min(av, av - value), 0))
         DataSetting["Keyboard Position Y"] = self._y
 
     def __init__(self):
@@ -1890,13 +1888,6 @@ class Notification(ListObject):
     @staticmethod
     def remove_all(*_): Notification.list.replace()
 
-    @staticmethod
-    def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
-        if m == "CloseNotification": return inv.return_value(None) if inv else None
-        if m == "GetServerInformation": return inv.return_value(GLib.Variant("(ssss)", ("Shell", "Shell", "1", "1.3"))) if inv else None
-        if m == "GetCapabilities": return inv.return_value(GLib.Variant("(as)", (("actions", "body", "body-images", "body-markup", "icon-static", "persistence"),))) if inv else None
-        if m == "Notify": return Task(Notifications.add, inv, p).start() if inv else None
-
 Notification.list = List(Notification, list=True)
 
 class NotificationItem(ListItem):
@@ -1962,12 +1953,20 @@ class Notifications(Gtk.Overlay):
         self.set_child(Gtk.ScrolledWindow(child=view))
         self.do_not_disturb = DataSetting["Do Not Disturb"] or False
         self.connect("notify::do-not-disturb", self.__class__.dnd_changed)
-        self.pause =  DataSetting["Notifications Pause"] or False
         self.connect("notify::pause", self.__class__.pause_changed)
         empty = Adw.StatusPage(title="Empty", icon_name="preferences-system-notifications-symbolic")
         Notification.list.bind_property("n-items", empty, "visible", DEFAULT_BIND, invert_bool_bind)
         self.add_overlay(empty)
         self.add_css_class("notifications")
+        NF_ID = "org.freedesktop.Notifications"
+        NOTIFICATION_DBUS = {
+            NF_ID: {
+                "methods": { "GetCapabilities": { "capabilities": { "direction": "out", "type": "as" } }, "Notify": { "app_name": { "direction": "in", "type": "s" }, "replaces_id": { "direction": "in", "type": "u" }, "app_icon": { "direction": "in", "type": "s" }, "summary": { "direction": "in", "type": "s" }, "body": { "direction": "in", "type": "s" }, "actions": { "direction": "in", "type": "as" }, "hints": { "direction": "in", "type": "a{sv}" }, "expire_timeout": { "direction": "in", "type": "i" }, "id": { "direction": "out", "type": "u" },}, "CloseNotification": { "id": { "direction": "in", "type": "u" }, }, "GetServerInformation": { "name": { "direction": "out", "type": "s" }, "vendor": { "direction": "out", "type": "s" }, "version": { "direction": "out", "type": "s" }, "spec_version": { "direction": "out", "type": "s" },},  },
+                "signals": { "NotificationClosed": { "id": "u", "reason": "u" }, "ActionInvoked": { "id": "u", "action_key": "s" }, "ActivationToken": { "id": "u", "activation_token": "s" } },
+            },
+        }
+        self.dbus = DBUS(NOTIFICATION_DBUS, NF_ID, DBUS.path(NF_ID), self.__class__.handle_dbus, register=False)
+        self.pause = DataSetting["Notifications Pause"] or False
 
     def setup_header(self, header):
         for i in (Button(callback=Notification.remove_all, tooltip_text="Clear All", icon_name="edit-clear-all", css_classes=("flat", "circular", "destructive-action",)),): header.pack_end(i)
@@ -1978,24 +1977,29 @@ class Notifications(Gtk.Overlay):
         DataSetting["Do Not Disturb"] = self.do_not_disturb
 
     @staticmethod
-    def pause_changed(b, p):
+    def pause_changed(self, p):
         DataSetting["Notifications Pause"] = self.pause
+        if self.pause: self.dbus.unregister()
+        else: self.dbus.register()
 
     @staticmethod
-    def add(inv=None, n=None):
-        if Notifications.pause: return
-        app_name, replaces, app_icon, summary, body, actions, hints, expire = n
-        v = hints.get("image-data", False) or hints.get("image-path", False) or app_icon
-        p = None
-        if isinstance(v, str):
-            if v.startswith("file://"):
-                p = Gdk.Texture.new_for_filename(Path(ROOT, uri_decode(v)))
-            else:
-                p = v
-        elif isinstance(v, tuple) and len(v) == 7:
-            p = Gdk.MemoryTexture.new(v[0], v[1], Gdk.MemoryFormat.R8G8B8A8 if v[3] else Gdk.MemoryFormat.R8G8B8,GLib.Bytes.new(v[6]), v[2])
-        n = Notification(app=app_name, title=summary, description=body, display=p)
-        if inv: inv.return_value(GLib.Variant("(u)", (len(Notification.list),)))
+    def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
+        if m == "CloseNotification": return inv.return_value(None) if inv else None
+        if m == "GetServerInformation": return inv.return_value(GLib.Variant("(ssss)", ("Shell", "Shell", "1", "1.3"))) if inv else None
+        if m == "GetCapabilities": return inv.return_value(GLib.Variant("(as)", (("actions", "body", "body-images", "body-markup", "icon-static", "persistence"),))) if inv else None
+        if m == "Notify":
+            app_name, replaces, app_icon, summary, body, actions, hints, expire = p
+            v = hints.get("image-data", False) or hints.get("image-path", False) or app_icon
+            p = None
+            if isinstance(v, str):
+                if v.startswith("file://"):
+                    p = Gdk.Texture.new_for_filename(Path(ROOT, uri_decode(v)))
+                else:
+                    p = v
+            elif isinstance(v, tuple) and len(v) == 7:
+                p = Gdk.MemoryTexture.new(v[0], v[1], Gdk.MemoryFormat.R8G8B8A8 if v[3] else Gdk.MemoryFormat.R8G8B8,GLib.Bytes.new(v[6]), v[2])
+            if not Notifications.pause: Notification(app=app_name, title=summary, description=body, display=p)
+            return inv.return_value(GLib.Variant("(u)", (len(Notification.list),)))
 
 class ClipboardData(ListObject):
     mimetypes = GObject.Property(type=object)
@@ -2195,8 +2199,6 @@ class Clipboard(Gtk.Overlay):
         super().__init__()
         self.masonry = Masonry()
         self.set_child(self.masonry)
-        self.pause = DataSetting["Clipboard Pause"] or False
-        self.connect("notify::pause", self.__class__.pause_changed)
         self.empty, self.no_results = Adw.StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), Adw.StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
         self.add_overlay(self.empty)
         self.add_overlay(self.no_results)
@@ -2204,23 +2206,7 @@ class Clipboard(Gtk.Overlay):
         self.add_css_class("clipboard")
         self.connect("map", ClipboardData.items_changed)
         Window.controller_init(self)
-
-    def start(self):
-        clipboard_backend = "ext_data_control_manager_v1" if "ext_data_control_manager_v1" in Wayland.interfaces else "zwlr_data_control_manager_v1" if "zwlr_data_control_manager_v1" in Wayland.interfaces else False
-        if not Settings.clipboard:
-            clipboard_backed = ""
-        if clipboard_backend:
-            prefix = clipboard_backend.split("_", 1)[0]
-            version = Wayland.interfaces[clipboard_backend][1]
-            WlInterface(f"{prefix}_data_control_source_v1", version=version, requests=[("offer", "s"), ("destroy", "")], events=[("send", "sh"), ("cancelled", "")])
-            WlInterface(f"{prefix}_data_control_offer_v1", version=version, requests=[("receive", "sh"), ("destroy", "")], events=[("offer", "s")])
-            WlInterface(f"{prefix}_data_control_device_v1", version=version, requests=[("set_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1")), ("destroy", ""), ("set_primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1"))], events=[("data_offer", "n", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("finished", ""), ("primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1"))])
-            self.data_control_manager = Wayland.registry.bind(WlInterface(f"{prefix}_data_control_manager_v1", version=version, requests=[("create_data_source", "n", WlInterface.types(f"{prefix}_data_control_source_v1")), ("get_data_device", "no", WlInterface.types(f"{prefix}_data_control_device_v1", "seat")), ("destroy", "")]), *Wayland.interfaces[clipboard_backend])
-            self.data_control_device = self.data_control_manager.get_data_device(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
-            self.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
-            self.data_control_device.set_selection(None)
-            self.data_control_device.set_primary_selection(None)
-            Gdk.Display.get_default().sync()
+        self.connect("notify::pause", self.__class__.pause_changed)
 
     def setup_header(self, header):
         search = Gtk.SearchEntry(placeholder_text="Search")
@@ -2238,6 +2224,30 @@ class Clipboard(Gtk.Overlay):
     @staticmethod
     def pause_changed(self, p):
         DataSetting["Clipboard Pause"] = self.pause
+        clipboard_backend = "ext_data_control_manager_v1" if "ext_data_control_manager_v1" in Wayland.interfaces else "zwlr_data_control_manager_v1" if "zwlr_data_control_manager_v1" in getattr(Wayland, "interfaces", {}) else False
+        if self.pause:
+            clipboard_backend = ""
+        if clipboard_backend:
+            prefix = clipboard_backend.split("_", 1)[0]
+            version = Wayland.interfaces[clipboard_backend][1]
+            if not hasattr(self.__class__, "data_control_manager_interface"):
+                WlInterface(f"{prefix}_data_control_source_v1", version=version, requests=[("offer", "s"), ("destroy", "")], events=[("send", "sh"), ("cancelled", "")])
+                WlInterface(f"{prefix}_data_control_offer_v1", version=version, requests=[("receive", "sh"), ("destroy", "")], events=[("offer", "s")])
+                WlInterface(f"{prefix}_data_control_device_v1", version=version, requests=[("set_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1")), ("destroy", ""), ("set_primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1"))], events=[("data_offer", "n", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("finished", ""), ("primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1"))])
+                self.__class__.data_control_manager_interface = WlInterface(f"{prefix}_data_control_manager_v1", version=version, requests=[("create_data_source", "n", WlInterface.types(f"{prefix}_data_control_source_v1")), ("get_data_device", "no", WlInterface.types(f"{prefix}_data_control_device_v1", "seat")), ("destroy", "")])
+            if not hasattr(self, "data_control_manager"):
+                self.data_control_manager = Wayland.registry.bind(self.__class__.data_control_manager_interface, *Wayland.interfaces[clipboard_backend])
+                self.data_control_device = self.data_control_manager.get_data_device(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
+                self.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
+                self.data_control_device.set_selection(None)
+                self.data_control_device.set_primary_selection(None)
+        elif hasattr(self, "data_control_manager"):
+            if hasattr(self, "data_control_device"):
+                self.data_control_device.destroy()
+                del self.data_control_device
+            self.data_control_manager.destroy()
+            del self.data_control_manager
+        Gdk.Display.get_default().sync()
 
     @staticmethod
     def on_drop_target_drop(e, v, x, y):
@@ -4240,25 +4250,38 @@ class VaultItem(ListItem):
     def title_bind(b, v): return v or "Unnamed"
 
 class Vaults(Adw.Bin):
+    pause = GObject.Property(type=bool, default=False)
     def __init__(self):
         global Vaults
         Vaults = self
+        super().__init__()
         if Vault.gocryptfs:
             Vault.list = List(Vault, unique="cypherdir", list=App.default.data.read(table="Vaults", return_dict=True, force_tuple=True))
             status = Adw.StatusPage(title="No Vaults", icon_name="system-lock-screen-symbolic")
             Vault.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
             v = Gtk.ListView(model=Gtk.NoSelection(model=Vault.list), factory=VaultItem.factory)
             v.set_css_classes([])
-            p = Gtk.Overlay(child=Gtk.ScrolledWindow(child=v))
-            p.add_overlay(status)
-        else:
-            p = Adw.StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs")
-        super().__init__(child=p)
+            self.set_child(Gtk.Overlay(child=Gtk.ScrolledWindow(child=v)))
+            self.get_child().add_overlay(status)
+        else: self.set_child(Adw.StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs"))
+        self.pause = DataSetting["Vaults Pause"] or False
+        self.connect("notify::pause", self.__class__.pause_changed)
         self.add_css_class("vaults")
 
-    def setup_header(self, header): header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.new, sensitive=Vault.gocryptfs))
+    @staticmethod
+    def pause_changed(self, p):
+        DataSetting["Vaults Pause"] = self.pause
+        if not self.pause and Vault.gocryptfs and hasattr(Vault, "list"):
+            Vault.sync_all()
+            for i in Vault.list:
+                if i.is_locked and i.prompt_at_startup: i.unlock()
+
+    def setup_header(self, header):
+        header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.new, sensitive=Vault.gocryptfs))
+        header.pack_start(Button(t=Gtk.ToggleButton, css_classes=("flat",), tooltip_text="Pause", icon_name="media-playback-pause", bindings=[(self, "pause", None, "active", SYNC_BIND)]))
 
 class Controllers(Gtk.Overlay):
+    pause = GObject.Property(type=bool, default=False)
     def __init__(self):
         global Controllers
         Controllers = self
@@ -4269,37 +4292,42 @@ class Controllers(Gtk.Overlay):
         super().__init__(child=Gtk.ScrolledWindow(child=v))
         self.add_overlay(status)
         self.add_css_class("controllers")
-        v = DataSetting["Controllers Agent"]
-        Settings.controllers_agent = v if v != None else True
-        if Settings.controllers_agent: Task.invoke(Controllers.start_controllers)
-
-    def setup_header(self, header):
-        s = Gtk.Switch()
-        Settings.bind_property("controllers-agent", s, "active", SYNC_BIND)
-        header.pack_end(s)
+        self.connect("notify::pause", self.__class__.pause_changed)
+        self.pause = DataSetting["Controllers Pause"] or False
 
     @staticmethod
-    def start_controllers():
-        try:
-            previous = Spawner("pactl list short").output.split("\n")
-            for i in previous:
-                if "sink_name=shell-ds4" in i:
-                    _id = i.split("\t", 1)[0]
-                    Spawner(f"pactl unload-module {_id}", detach=True)
-        except: pass
-        for i in list_dir("/dev"):
-            if i.startswith("hidraw"): Task.invoke(Controllers.try_hidraw, f"/dev/{i}")
-        Controllers.monitor = Gio.File.new_for_path("/dev").monitor_directory(Gio.FileMonitorFlags.NONE)
-        Controllers.monitor.connect("changed", Controllers.dev_changed)
+    def pause_changed(self, p):
+        DataSetting["Controllers Pause"] = self.pause
+        if self.pause:
+            if hasattr(self, "monitor"):
+                self.monitor.cancel()
+                del self.monitor
+            for i in [i for i in Controller.list]: i.remove()
+        else:
+            try:
+                previous = Spawner("pactl list short").output.split("\n")
+                for i in previous:
+                    if "sink_name=shell-ds4" in i:
+                        _id = i.split("\t", 1)[0]
+                        Spawner(f"pactl unload-module {_id}", detach=True)
+            except: pass
+            for i in list_dir("/dev"):
+                if i.startswith("hidraw"): Task.invoke(self.__class__.try_hidraw, f"/dev/{i}")
+            if not hasattr(self, "monitor"):
+                self.monitor = Gio.File.new_for_path("/dev").monitor_directory(Gio.FileMonitorFlags.NONE)
+                self.monitor.connect("changed", self.__class__.dev_changed)
+
+    def setup_header(self, header): header.pack_start(Button(t=Gtk.ToggleButton, css_classes=("flat",), tooltip_text="Pause", icon_name="media-playback-pause", bindings=[(self, "pause", None, "active", SYNC_BIND)]))
+
 
     @staticmethod
     def try_hidraw(device):
-        d = device.split("/dev/", 1)[-1]
         try:
-            info = get_contents(f"/sys/class/hidraw/{d}/device/uevent").decode()
+            info = get_contents(f"/sys/class/hidraw/{device.split('/dev/', 1)[-1]}/device/uevent").decode()
+            name = info.split("HID_NAME=", 1)[-1].split("\n", 1)[0]
+            addr = info.split("HID_UNIQ=", 1)[-1].split("\n", 1)[0].upper()
         except: return
-        name = info.split("HID_NAME=", 1)[-1].split("\n", 1)[0]
-        addr = info.split("HID_UNIQ=", 1)[-1].split("\n", 1)[0].upper()
+        if Controller.list[addr]: return
         if name in ("Wireless Controller",): Controller(device, addr, "bluetooth")
         elif name in ("Sony Computer Entertainment Wireless Controller", "Sony Interactive Entertainment Wireless Controller"): Controller(device, addr, "usb")
 
@@ -4337,20 +4365,16 @@ class Settings(Window):
     reduced_motion = GObject.Property(type=bool, default=False)
 
     polkit_agent = GObject.Property(type=bool, default=True)
-    notifications_agent = GObject.Property(type=bool, default=True)
     player_agent = GObject.Property(type=bool, default=True)
 
     apps = GObject.Property(type=bool, default=True)
     wallpaper = GObject.Property(type=bool, default=True)
     background = GObject.Property(type=bool, default=True)
-    clipboard = GObject.Property(type=bool, default=True)
-    dbus = GObject.Property(nick="DBUS", type=bool, default=True)
     wayland_client = GObject.Property(type=bool, default=True)
     virtual_keyboard = GObject.Property(type=bool, default=True)
     virtual_pointer = GObject.Property(type=bool, default=True)
     primary_selection = GObject.Property(type=bool, default=False)
 
-    controllers_agent = GObject.Property(type=bool, default=True)
     portals = GObject.Property(type=bool, default=True)
 
     disable_printing = GObject.Property(type=bool, default=True)
@@ -4378,8 +4402,8 @@ class Settings(Window):
             "Lockdown": ["disable_printing", "disable_save_to_disk", "disable_application_handlers", "disable_location", "disable_camera", "disable_microphone", "disable_sound_output"]
         },
         "Advanced": {
-            "Agents": ["polkit_agent", "notifications_agent", "player_agent"],
-            "Features": ["apps", "wallpaper", "background", "clipboard", "dbus", "vaults", "wayland_client"],
+            "Agents": ["polkit_agent", "player_agent"],
+            "Features": ["apps", "wallpaper", "background", "wayland_client"],
             "Input": ["virtual_keyboard", "virtual_pointer", "primary_selection"],
             }
         }
@@ -4532,11 +4556,9 @@ class Settings(Window):
                 g.add(Button(t=Adw.ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
-
-        global PORTAL_DBUS, PERMISSION_STORE_DBUS, SESSION
         if self.portals:
-            PORTAL_DBUS = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
-            PERMISSION_STORE_DBUS = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
+            Portal.dbus = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
+            Permission.dbus = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
             d = f"{INFO['ID']}.desktop"
             if not FLATPAK_ID:
                 try:
@@ -4546,27 +4568,13 @@ class Settings(Window):
             try:
                 for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
             except: pass
-        try:
-            SESSION = Gio.bus_get_sync(Gio.BusType.SESSION)
-        except:
-            SESSION = False
-        if self.polkit_agent:
-            try:
-                AUTHENTICATION_AGENT = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, bus_type=Gio.BusType.SYSTEM)
-                Gio.DBusProxy.new_sync(AUTHENTICATION_AGENT.bus, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None).call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], AUTHENTICATION_AGENT.register)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
-            except Exception as e: print("PolkitAgent:", e)
+        Authorize.start()
         if GLib.getenv("NIRI_SOCKET"): Niri()
         if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
         if self.wayland_client: Wayland()
-        Clipboard.start()
         if self.player_agent and SESSION: Player()
-        if self.notifications_agent: DBUS(NOTIFICATION_DBUS, NF_ID, DBUS.path(NF_ID), Notification.handle_dbus)
-        if hasattr(Vault, "list"):
-            Vault.sync_all()
-            for i in Vault.list:
-                if i.is_locked and i.prompt_at_startup: i.unlock()
-        if self.dbus: DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
-        else: self.present()
+        DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
+        Clipboard.pause = DataSetting["Clipboard Pause"] or False
 
     def popout_button(self, content, header):
         toolbar = header.get_ancestor(Adw.ToolbarView)
@@ -4760,6 +4768,21 @@ class Authorize(EntryPrompt):
         self.present()
 
     @staticmethod
+    def start():
+        AU_ID = "org.freedesktop.PolicyKit1"
+        AUTHENTICATION_DBUS = {
+            f"{AU_ID}.AuthenticationAgent": {
+                "methods": {
+                  "BeginAuthentication": { "action_id": { "direction": "in", "type": "s" }, "message": { "direction": "in", "type": "s" }, "icon_name": { "direction": "in", "type": "s" }, "details": { "direction": "in", "type": "a{ss}" }, "cookie": { "direction": "in", "type": "s" }, "identities": { "direction": "in", "type": "a(sa{sv})" } },
+                  "CancelAuthentication": { "cookie": { "direction": "in", "type": "s" }, },
+        },}}
+        if Settings.polkit_agent and SYSTEM:
+            try:
+                AUTHENTICATION_AGENT = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, connection=SYSTEM)
+                Gio.DBusProxy.new_sync(AUTHENTICATION_AGENT.connection, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None).call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], AUTHENTICATION_AGENT.path)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
+            except Exception as e: print("PolkitAgent:", e)
+
+    @staticmethod
     def do(self, r):
         if r == "cancel" or not self.invocation: return self.finish()
         def r(spawner, text):
@@ -4828,8 +4851,7 @@ class ScreenCast(CancellablePrompt):
         if hasattr(ImageCopy, "manager"):
             for i in Gdk.Display.get_default().get_monitors():
                 self.videos[i.get_connector()] = i
-            if layer_shell:
-                self.videos["Select Area"] = "Select Area"
+            self.videos["Select Area"] = "Select Area"
         if self.invocation and p and hasattr(self.__class__, "iface") and hasattr(Niri, "connection"):
             self.session = self.__class__.niri_sessions[p[1]]
             self.videos["niri Dynamic Cast Target"] = 1
@@ -4840,10 +4862,9 @@ class ScreenCast(CancellablePrompt):
             o.dispatcher(ImageCopy.toplevel_list_dispatcher)
             Gdk.Display.get_default().sync()
             o.stop()
-        Task.invoke(self.setup, audio_select)
-
-    def setup(self, audio_select):
-        if not self.videos: return self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {}))) if self.invocation else None
+        if not self.videos:
+            self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {}))) if self.invocation else None
+            return
         select = Adw.ComboRow(title="Video Source", model=Gtk.StringList.new(tuple(self.videos.keys())))
         box = self.get_extra_child()
         box.append(select)
@@ -5151,9 +5172,8 @@ class Request:
     def export(handle, cancel):
         if handle in Request.requests: return
         if not hasattr(Request, "info"):
-            Request.info = next((i for i in PORTAL_DBUS.node_info.interfaces if i.name == f"{PT_ID}.Request"), False)
-        rid = PORTAL_DBUS.bus.register_object(handle, Request.info, Request.call, None, None)
-        Request.requests[handle] = {"id": rid, "cancel": cancel}
+            Request.info = next((i for i in Portal.dbus.node_info.interfaces if i.name == f"{PT_ID}.Request"), False)
+        Request.requests[handle] = {"id": Portal.dbus.connection.register_object(handle, Request.info, Request.call, None, None), "cancel": cancel}
 
     @staticmethod
     def call(connection=None, sender=None, path=None, i="", m="", p=None, inv=None): return Portal.handle_dbus(i=i, path=path, inv=inv, m=m, p=p)
@@ -5164,7 +5184,7 @@ class Request:
     @staticmethod
     def remove(handle):
         request = Request.requests.pop(handle, None)
-        if request: PORTAL_DBUS.bus.unregister_object(request["id"])
+        if request: Portal.dbus.connection.unregister_object(request["id"])
 
 class Session:
     sessions = {}
@@ -5173,9 +5193,8 @@ class Session:
     def export(handle, cancel):
         if handle in Session.sessions: return
         if not hasattr(Session, "info"):
-            Session.info = next((i for i in PORTAL_DBUS.node_info.interfaces if i.name == f"{PT_ID}.Session"), False)
-        rid = PORTAL_DBUS.bus.register_object(handle, Session.info, Session.call, None, None)
-        Session.sessions[handle] = {"id": rid, "cancel": cancel}
+            Session.info = next((i for i in Portal.dbus.node_info.interfaces if i.name == f"{PT_ID}.Session"), False)
+        Session.sessions[handle] = {"id": Portal.dbus.connection.register_object(handle, Session.info, Session.call, None, None), "cancel": cancel}
 
     @staticmethod
     def call(connection=None, sender=None, path=None, i="", m="", p=None, inv=None): return Portal.handle_dbus(i=i, path=path, inv=inv, m=m, p=p)
@@ -5186,9 +5205,10 @@ class Session:
     @staticmethod
     def remove(handle):
         session = Session.sessions.pop(handle, None)
-        if session: PORTAL_DBUS.bus.unregister_object(session["id"])
+        if session: Portal.dbus.connection.unregister_object(session["id"])
 
 class Permission:
+    dbus = None
     table_name = GObject.Property(type=str, default="", nick="Table")
     id = GObject.Property(type=str, default="", nick="ID")
     app = GObject.Property(type=str, default="")
@@ -5223,7 +5243,8 @@ class Permission:
         return result
 
     @classmethod
-    def emit_changed(cls, table, id, deleted, data, permissions): PERMISSION_STORE_DBUS.bus.emit_signal(None, DBUS.path(f"{PT_ID}.PermissionStore"), f"{PT_ID}.PermissionStore", "Changed", GLib.Variant("(ssbva{sas})", (table, id, deleted, data, permissions)))
+    def emit_changed(cls, table, id, deleted, data, permissions):
+        if Permission.dbus: Permission.dbus.connection.emit_signal(None, DBUS.path(f"{PT_ID}.PermissionStore"), f"{PT_ID}.PermissionStore", "Changed", GLib.Variant("(ssbva{sas})", (table, id, deleted, data, permissions)))
 
     @classmethod
     def set_permission(cls, inv, table, create, id, app, permissions):
@@ -5994,8 +6015,8 @@ class App(App):
         if m == "CursorMotion" and getattr(Pointer, "instance", False): Pointer.mouse(x=p[0], y=p[1])
         if m == "ScreenRecord": ScreenCast(audio_select=True)
         if m == "Settings": Settings.do()
-        if m == "Screenshot" and layer_shell: return Screenshot.do(data=inv or False)
-        if m == "ScreenshotArea" and layer_shell: return Screenshot.do(data=inv or False, interactive=True)
+        if m == "Screenshot": return Screenshot.do(data=inv or False)
+        if m == "ScreenshotArea": return Screenshot.do(data=inv or False, interactive=True)
         if m == "Exit": sys.exit()
         if m == "Key" and getattr(Keyboard, "instance", False): Keyboard.send(key=p[0], hold=p[1], release=p[2])
         if m == "Keyboard" and getattr(Keyboard, "instance", False): Keyboard.do()
@@ -6029,7 +6050,7 @@ class App(App):
     def install_portal(self):
         name = INFO["ID"].rsplit(".", 1)[-1]
         t = f"[portal]\nDBusName=org.freedesktop.impl.portal.desktop.{name}\nInterfaces="
-        t += ";".join([i for i in PORTAL_DBUS.interfaces if not i.endswith(("Request", "Session"))])
+        t += ";".join([i for i in Portal.dbus.interfaces if not i.endswith(("Request", "Session"))])
         Spawner(["pkexec", "tee", f"/usr/share/xdg-desktop-portal/portals/{name}.portal"], read_func=print_args, input=t)
         return 0
 
@@ -6039,6 +6060,8 @@ class App(App):
         App.default.about.present(Settings if Settings.get_visible() and Settings.get_mapped() else None)
 
 class Portal:
+    dbus = None
+
     @staticmethod
     def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
         if m == "Inhibit":
@@ -6049,14 +6072,13 @@ class Portal:
             if flags & 3: return inv.return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "Logout and user switching inhibition are not supported")
             fd = None
             try:
-                if what:
-                    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-                    proxy = Gio.DBusProxy.new_sync(bus, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", None)
+                if SYSTEM and what:
+                    proxy = Gio.DBusProxy.new_sync(SYSTEM, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", None)
                     reply, fd_list = proxy.call_with_unix_fd_list_sync("Inhibit", GLib.Variant("(ssss)", (" ".join(what), app_id or "Unknown application", reason, "block")), Gio.DBusCallFlags.NONE, 5000, None, None)
                     fd = fd_list.get(reply.unpack()[0])
-                def f():
-                    if fd != None: close(fd)
-                Request.export(handle, f)
+                    def f():
+                        if fd != None: close(fd)
+                    Request.export(handle, f)
                 return inv.return_value(None)
             except Exception as e:
                 if fd != None: close(fd)
@@ -6098,7 +6120,7 @@ class Portal:
                     return
         if m == "AddNotification":
             app_id, id, notification = p
-            Notification(app=app_id, title=notification.get("title", None), description=notification.get("body", None), display=notification.get("icon", {}))
+            if not Notifications.pause: Notification(app=app_id, title=notification.get("title", None), description=notification.get("body", None), display=notification.get("icon", {}))
             return inv.return_value(None) if inv else None
         if m == "RemoveNotification": return inv.return_value(None) if inv else None
         if m == "CreateSession":
@@ -6354,22 +6376,14 @@ SHELL_DBUS = {
         "methods": { "Backward": {}, "Forward": {}, "Play": {}, "Pause": {}, "PlayPause": {}, "Shift": {}, "Unshift": {}, "Loop": {}, "Shuffle": {}, "VolumeDown": {}, "VolumeUp": {}, "Next": {}, "Previous": {} }
 }}
 
-NF_ID = "org.freedesktop.Notifications"
-NOTIFICATION_DBUS = {
-    NF_ID: {
-        "methods": { "GetCapabilities": { "capabilities": { "direction": "out", "type": "as" } }, "Notify": { "app_name": { "direction": "in", "type": "s" }, "replaces_id": { "direction": "in", "type": "u" }, "app_icon": { "direction": "in", "type": "s" }, "summary": { "direction": "in", "type": "s" }, "body": { "direction": "in", "type": "s" }, "actions": { "direction": "in", "type": "as" }, "hints": { "direction": "in", "type": "a{sv}" }, "expire_timeout": { "direction": "in", "type": "i" }, "id": { "direction": "out", "type": "u" },}, "CloseNotification": { "id": { "direction": "in", "type": "u" }, }, "GetServerInformation": { "name": { "direction": "out", "type": "s" }, "vendor": { "direction": "out", "type": "s" }, "version": { "direction": "out", "type": "s" }, "spec_version": { "direction": "out", "type": "s" },},  },
-        "signals": { "NotificationClosed": { "id": "u", "reason": "u" }, "ActionInvoked": { "id": "u", "action_key": "s" }, "ActivationToken": { "id": "u", "activation_token": "s" } },
-    },
-}
-
-
-AU_ID = "org.freedesktop.PolicyKit1"
-AUTHENTICATION_DBUS = {
-    f"{AU_ID}.AuthenticationAgent": {
-        "methods": {
-          "BeginAuthentication": { "action_id": { "direction": "in", "type": "s" }, "message": { "direction": "in", "type": "s" }, "icon_name": { "direction": "in", "type": "s" }, "details": { "direction": "in", "type": "a{ss}" }, "cookie": { "direction": "in", "type": "s" }, "identities": { "direction": "in", "type": "a(sa{sv})" } },
-          "CancelAuthentication": { "cookie": { "direction": "in", "type": "s" }, },
-        },}}
+try:
+    SESSION = Gio.bus_get_sync(Gio.BusType.SESSION)
+except:
+    SESSION = False
+try:
+    SYSTEM = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+except:
+    SYSTEM = False
 
 def main():
     Settings()
