@@ -482,25 +482,23 @@ wayland.wl_proxy_marshal_array_constructor_versioned.restype = c_void_p
 wayland.wl_proxy_marshal_array.argtypes = [c_void_p, c_uint32, POINTER(WlArgument)]
 wayland.wl_proxy_marshal_array.restype = c_void_p
 
+for i in ("display", "seat", "keyboard", "pointer", "surface", "output", "registry", "buffer", "shm", "shm_pool"): WlInterface.set(i, WlInterface.in_dll(wayland, f"wl_{i}_interface"))
+
 class Wayland:
     def __init__(self):
-        for i in ("display", "seat", "keyboard", "pointer", "surface", "output", "registry", "buffer", "shm", "shm_pool"): WlInterface.set(i, WlInterface.in_dll(wayland, f"wl_{i}_interface"))
-        Wayland.registry = WlProxy(WlInterface["display"], gtk_get_pointer(Gdk.Display.get_default(), "gdk_wayland_display_get_wl_display")).get_registry()
-        Wayland.registry.dispatcher(Wayland.registry_dispatcher)
-        Wayland.interfaces = {}
-        Gdk.Display.get_default().sync()
-        if Settings.wallpaper: Wallpaper()
-        if Settings.background: Background()
-        if Settings.apps: Apps()
-        Keyboard()
-        Pointer()
-        ImageCopy()
+        if Settings.wayland_client:
+            Wayland.registry = WlProxy(WlInterface["display"], gtk_get_pointer(Gdk.Display.get_default(), "gdk_wayland_display_get_wl_display")).get_registry()
+            Wayland.registry.dispatcher(Wayland.registry_dispatcher)
+            Wayland.interfaces = {}
+            Gdk.Display.get_default().sync()
+        else:
+            Wayland.interfaces = {}
 
     @staticmethod
     def registry_dispatcher(proxy, event, args):
         if event == "global":
             name, interface, version = args
-            Wayland.interfaces.setdefault(interface, (name, version))
+            Wayland.interfaces[interface] = (name, version)
 
 class LayerShell(Window):
     def __init__(self, layer="BACKGROUND", keyboard_mode="NONE", exclusive_zone=-1, anchor=(True, True, True, True), target=False, margin=(0, 0, 0, 0), css_name=None):
@@ -673,28 +671,43 @@ class Selector(LayerShell):
 
 class Background(LayerShell):
     clock = GObject.Property(type=Gtk.MenuButton)
+    context = GObject.Property(type=Gtk.PopoverMenu)
+    overlay = GObject.Property(type=Gtk.Overlay)
     current = False
 
     def __init__(self):
         global Background
         Background = self
         super().__init__(target=True)
-        snapshot = Gtk.Snapshot()
-        rec = Graphene.Rect()
-        Graphene.Rect.init(rec, 0, 0, 1, 1)
-        snapshot.append_color(RGBA("#00000000"), rec)
-        self.overlay = Gtk.Overlay(child=Gtk.Picture(paintable=snapshot.to_paintable(), opacity=0.1))
-        self.set_content(self.overlay)
-        menu = Menu({
-            "Show Clock": "win.clock",
-            "Clock Format": "win.change-clock-format",
-            })
-        self.context = Gtk.PopoverMenu(menu_model=menu, has_arrow=False)
-        self.add_action(Gio.SimpleAction.new("change-clock-format"))
-        self.lookup_action("change-clock-format").connect("activate", self.__class__.change_clock_format)
-        App.default.data.persist_action(self, "Clock Format", ("Background Clock Format", "%H:%M"), "Settings", "Value", "Key = ?", ("Background Clock Format",))
-        App.default.data.persist_action(self, "Clock Update", ("Background Clock Update", "Minute"), "Settings", "Value", "Key = ?", ("Background Clock Update",)).connect("notify::state", self.update_clock)
-        App.default.data.persist_action(self, "Clock", ("Background Show Clock", False), "Settings", "Value", "Key = ?", ("Background Show Clock",)).connect("notify::state", self.toggle_clock)
+        self.sync()
+
+    def sync(self):
+        if not Settings.background:
+            if self.get_mapped(): self.set_visible(False)
+            self.set_content(None)
+            self.overlay = None
+            if self.current: GLib.source_remove(self.current)
+            self.current = False
+            return
+        if not self.overlay:
+            snapshot = Gtk.Snapshot()
+            rec = Graphene.Rect()
+            Graphene.Rect.init(rec, 0, 0, 1, 1)
+            snapshot.append_color(RGBA("#00000000"), rec)
+            self.overlay = Gtk.Overlay(child=Gtk.Picture(paintable=snapshot.to_paintable(), opacity=0.1))
+            self.set_content(self.overlay)
+            menu = Menu({
+                "Show Clock": "win.clock",
+                "Clock Format": "win.change-clock-format",
+                })
+        if not self.context:
+            self.context = Gtk.PopoverMenu(menu_model=menu, has_arrow=False)
+        if not self.lookup_action("change-clock-format"):
+            self.add_action(Gio.SimpleAction.new("change-clock-format"))
+            self.lookup_action("change-clock-format").connect("activate", self.__class__.change_clock_format)
+            App.default.data.persist_action(self, "Clock Format", ("Background Clock Format", "%H:%M"), "Settings", "Value", "Key = ?", ("Background Clock Format",))
+            App.default.data.persist_action(self, "Clock Update", ("Background Clock Update", "Minute"), "Settings", "Value", "Key = ?", ("Background Clock Update",)).connect("notify::state", self.update_clock)
+            App.default.data.persist_action(self, "Clock", ("Background Show Clock", False), "Settings", "Value", "Key = ?", ("Background Show Clock",)).connect("notify::state", self.toggle_clock)
         self.toggle_clock()
         self.present()
 
@@ -754,16 +767,29 @@ class Background(LayerShell):
 class Wallpaper(LayerShell):
     overlay = GObject.Property(type=Gtk.Overlay)
     before = GObject.Property(type=Adw.Bin)
-
+    wm_connect = False
     def __init__(self):
         global Wallpaper
         Wallpaper = self
         super().__init__()
-        WM.connect("notify::is-overview", self.__class__.overview_changed)
-        self.overlay = Gtk.Overlay(child=Adw.Bin())
-        self.before = Adw.Bin(css_name="before", hexpand=True, vexpand=True)
-        self.overlay.add_overlay(self.before)
-        self.set_content(self.overlay)
+        self.sync()
+
+    def sync(self):
+        if self.wm_connect: WM.disconnect(self.wm_connect)
+        if not Settings.wallpaper:
+            if self.get_mapped(): self.set_visible(False)
+            self.set_content(None)
+            self.overlay = None
+            self.wm_connect = False
+            return
+        self.wm_connect = WM.connect("notify::is-overview", self.__class__.overview_changed)
+        if not self.before:
+            self.before = Adw.Bin(css_name="before", hexpand=True, vexpand=True)
+        if not self.overlay:
+            self.overlay = Gtk.Overlay(child=Adw.Bin())
+            self.overlay.add_overlay(self.before)
+            self.set_content(self.overlay)
+        self.present()
 
     @staticmethod
     def overview_changed(*_): Task.invoke(Wallpaper.add_css_class if WM.is_overview else Wallpaper.remove_css_class, "overview")
@@ -1321,7 +1347,7 @@ class ControllerItem(ListItem):
     def disconnect(b):
         self = b.get_ancestor(ControllerItem)
         if self.item:
-            if self.item.type == "bluetooth": Spawner(f"/usr/bin/bluetoothctl disconnect {self.item.addr}", detach=True)
+            if self.item.type == "bluetooth": Spawner(f"bluetoothctl disconnect {self.item.addr}", detach=True)
             self.item.remove()
 
     def bind(self):
@@ -1350,112 +1376,113 @@ class ControllerItem(ListItem):
         return v
 
 class EventCodes:
-    codes = {}
-
-    @classmethod
-    def add(cls, start, names): cls.codes.update({name: start + i for i, name in enumerate(names.split())})
-
-    @classmethod
-    def values(cls, **kwargs):  cls.codes.update(kwargs)
-
-    @classmethod
-    def sequence(cls, prefix, start, count, offset=1): cls.codes.update({f"{prefix}{i + offset}": start + i for i in range(count)})
-
-    @classmethod
-    def aliases(cls, **kwargs): cls.codes.update({alias: cls.codes[target] for alias, target in kwargs.items()})
-
-    @classmethod
-    def limits(cls, prefix, maximum): cls.values(**{f"{prefix}_MAX": maximum, f"{prefix}_CNT": maximum + 1})
-
     @classmethod
     def build(cls):
-        cls.add(0, "INPUT_PROP_POINTER INPUT_PROP_DIRECT INPUT_PROP_BUTTONPAD INPUT_PROP_SEMI_MT INPUT_PROP_TOPBUTTONPAD INPUT_PROP_POINTING_STICK INPUT_PROP_ACCELEROMETER INPUT_PROP_PRESSUREPAD")
-        cls.limits("INPUT_PROP", 0x1f)
-        cls.values(EV_SYN=0, EV_KEY=1, EV_REL=2, EV_ABS=3, EV_MSC=4, EV_SW=5, EV_LED=0x11, EV_SND=0x12, EV_REP=0x14, EV_FF=0x15, EV_PWR=0x16, EV_FF_STATUS=0x17)
-        cls.limits("EV", 0x1f)
-        cls.add(0, "SYN_REPORT SYN_CONFIG SYN_MT_REPORT SYN_DROPPED")
-        cls.limits("SYN", 0xf)
-        cls.add(0, "KEY_RESERVED")
-        cls.add(1, "KEY_ESC KEY_1 KEY_2 KEY_3 KEY_4 KEY_5 KEY_6 KEY_7 KEY_8 KEY_9 KEY_0 KEY_MINUS KEY_EQUAL KEY_BACKSPACE KEY_TAB KEY_Q KEY_W KEY_E KEY_R KEY_T KEY_Y KEY_U KEY_I KEY_O KEY_P KEY_LEFTBRACE KEY_RIGHTBRACE KEY_ENTER KEY_LEFTCTRL KEY_A KEY_S KEY_D KEY_F KEY_G KEY_H KEY_J KEY_K KEY_L KEY_SEMICOLON KEY_APOSTROPHE KEY_GRAVE KEY_LEFTSHIFT KEY_BACKSLASH KEY_Z KEY_X KEY_C KEY_V KEY_B KEY_N KEY_M KEY_COMMA KEY_DOT KEY_SLASH KEY_RIGHTSHIFT KEY_KPASTERISK KEY_LEFTALT KEY_SPACE KEY_CAPSLOCK")
-        cls.sequence("KEY_F", 59, 10)
-        cls.add(69, "KEY_NUMLOCK KEY_SCROLLLOCK KEY_KP7 KEY_KP8 KEY_KP9 KEY_KPMINUS KEY_KP4 KEY_KP5 KEY_KP6 KEY_KPPLUS KEY_KP1 KEY_KP2 KEY_KP3 KEY_KP0 KEY_KPDOT")
-        cls.add(85, "KEY_ZENKAKUHANKAKU KEY_102ND KEY_F11 KEY_F12 KEY_RO KEY_KATAKANA KEY_HIRAGANA KEY_HENKAN KEY_KATAKANAHIRAGANA KEY_MUHENKAN KEY_KPJPCOMMA KEY_KPENTER KEY_RIGHTCTRL KEY_KPSLASH KEY_SYSRQ KEY_RIGHTALT KEY_LINEFEED KEY_HOME KEY_UP KEY_PAGEUP KEY_LEFT KEY_RIGHT KEY_END KEY_DOWN KEY_PAGEDOWN KEY_INSERT KEY_DELETE KEY_MACRO KEY_MUTE KEY_VOLUMEDOWN KEY_VOLUMEUP KEY_POWER KEY_KPEQUAL KEY_KPPLUSMINUS KEY_PAUSE KEY_SCALE")
-        cls.add(121, "KEY_KPCOMMA KEY_HANGEUL KEY_HANJA KEY_YEN KEY_LEFTMETA KEY_RIGHTMETA KEY_COMPOSE")
-        cls.add(128, "KEY_STOP KEY_AGAIN KEY_PROPS KEY_UNDO KEY_FRONT KEY_COPY KEY_OPEN KEY_PASTE KEY_FIND KEY_CUT KEY_HELP KEY_MENU KEY_CALC KEY_SETUP KEY_SLEEP KEY_WAKEUP KEY_FILE KEY_SENDFILE KEY_DELETEFILE KEY_XFER KEY_PROG1 KEY_PROG2 KEY_WWW KEY_MSDOS KEY_COFFEE KEY_ROTATE_DISPLAY KEY_CYCLEWINDOWS KEY_MAIL KEY_BOOKMARKS KEY_COMPUTER KEY_BACK KEY_FORWARD KEY_CLOSECD KEY_EJECTCD KEY_EJECTCLOSECD KEY_NEXTSONG KEY_PLAYPAUSE KEY_PREVIOUSSONG KEY_STOPCD KEY_RECORD KEY_REWIND KEY_PHONE KEY_ISO KEY_CONFIG KEY_HOMEPAGE KEY_REFRESH KEY_EXIT KEY_MOVE KEY_EDIT KEY_SCROLLUP KEY_SCROLLDOWN KEY_KPLEFTPAREN KEY_KPRIGHTPAREN KEY_NEW KEY_REDO")
-        cls.sequence("KEY_F", 183, 12, 13)
-        cls.values(**dict(zip("KEY_PLAYCD KEY_PAUSECD KEY_PROG3 KEY_PROG4 KEY_ALL_APPLICATIONS KEY_SUSPEND KEY_CLOSE KEY_PLAY KEY_FASTFORWARD KEY_BASSBOOST KEY_PRINT KEY_HP KEY_CAMERA KEY_SOUND KEY_QUESTION KEY_EMAIL KEY_CHAT KEY_SEARCH KEY_CONNECT KEY_FINANCE KEY_SPORT KEY_SHOP KEY_ALTERASE KEY_CANCEL KEY_BRIGHTNESSDOWN KEY_BRIGHTNESSUP KEY_MEDIA KEY_SWITCHVIDEOMODE KEY_KBDILLUMTOGGLE KEY_KBDILLUMDOWN KEY_KBDILLUMUP KEY_SEND KEY_REPLY KEY_FORWARDMAIL KEY_SAVE KEY_DOCUMENTS KEY_BATTERY KEY_BLUETOOTH KEY_WLAN KEY_UWB KEY_UNKNOWN KEY_VIDEO_NEXT KEY_VIDEO_PREV KEY_BRIGHTNESS_CYCLE KEY_BRIGHTNESS_AUTO KEY_DISPLAY_OFF KEY_WWAN KEY_RFKILL KEY_MICMUTE".split(), range(200, 249))))
-        cls.sequence("BTN_", 0x100, 10, 0)
-        cls.add(0x110, "BTN_MOUSE BTN_RIGHT BTN_MIDDLE BTN_SIDE BTN_EXTRA BTN_FORWARD BTN_BACK BTN_TASK")
-        cls.add(0x120, "BTN_JOYSTICK BTN_THUMB BTN_THUMB2 BTN_TOP BTN_TOP2 BTN_PINKIE BTN_BASE BTN_BASE2 BTN_BASE3 BTN_BASE4 BTN_BASE5 BTN_BASE6")
-        cls.values(BTN_DEAD=0x12f)
-        cls.add(0x130, "BTN_GAMEPAD BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR")
-        cls.add(0x140, "BTN_DIGI BTN_TOOL_RUBBER BTN_TOOL_BRUSH BTN_TOOL_PENCIL BTN_TOOL_AIRBRUSH BTN_TOOL_FINGER BTN_TOOL_MOUSE BTN_TOOL_LENS BTN_TOOL_QUINTTAP BTN_STYLUS3 BTN_TOUCH BTN_STYLUS BTN_STYLUS2 BTN_TOOL_DOUBLETAP BTN_TOOL_TRIPLETAP BTN_TOOL_QUADTAP")
-        cls.add(0x150, "BTN_WHEEL BTN_GEAR_UP")
-        cls.values(KEY_HANGUEL=122, KEY_SCREENLOCK=152, KEY_DIRECTION=153, KEY_DASHBOARD=204, KEY_WIMAX=246, KEY_BRIGHTNESS_ZERO=244, KEY_ZOOM=0x174, KEY_SCREEN=0x177, KEY_BRIGHTNESS_TOGGLE=0x1af, BTN_A=0x130, BTN_B=0x131, BTN_X=0x133, BTN_Y=0x134, BTN_TRIGGER=0x120, BTN_TOOL_PEN=0x140, BTN_GEAR_DOWN=0x150, SW_RADIO=3)
-        cls.add(0x160, "KEY_OK KEY_SELECT KEY_GOTO KEY_CLEAR KEY_POWER2 KEY_OPTION KEY_INFO KEY_TIME KEY_VENDOR KEY_ARCHIVE KEY_PROGRAM KEY_CHANNEL KEY_FAVORITES KEY_EPG KEY_PVR KEY_MHP KEY_LANGUAGE KEY_TITLE KEY_SUBTITLE KEY_ANGLE KEY_FULL_SCREEN KEY_MODE KEY_KEYBOARD KEY_ASPECT_RATIO KEY_PC KEY_TV KEY_TV2 KEY_VCR KEY_VCR2 KEY_SAT KEY_SAT2 KEY_CD KEY_TAPE KEY_RADIO KEY_TUNER KEY_PLAYER KEY_TEXT KEY_DVD KEY_AUX KEY_MP3 KEY_AUDIO KEY_VIDEO KEY_DIRECTORY KEY_LIST KEY_MEMO KEY_CALENDAR KEY_RED KEY_GREEN KEY_YELLOW KEY_BLUE KEY_CHANNELUP KEY_CHANNELDOWN KEY_FIRST KEY_LAST KEY_AB KEY_NEXT KEY_RESTART KEY_SLOW KEY_SHUFFLE KEY_BREAK KEY_PREVIOUS KEY_DIGITS KEY_TEEN KEY_TWEN")
-        cls.add(0x1a0, "KEY_VIDEOPHONE KEY_GAMES KEY_ZOOMIN KEY_ZOOMOUT KEY_ZOOMRESET KEY_WORDPROCESSOR KEY_EDITOR KEY_SPREADSHEET KEY_GRAPHICSEDITOR KEY_PRESENTATION KEY_DATABASE KEY_NEWS KEY_VOICEMAIL KEY_ADDRESSBOOK KEY_MESSENGER KEY_DISPLAYTOGGLE KEY_SPELLCHECK KEY_LOGOFF KEY_DOLLAR KEY_EURO KEY_FRAMEBACK KEY_FRAMEFORWARD KEY_CONTEXT_MENU KEY_MEDIA_REPEAT KEY_10CHANNELSUP KEY_10CHANNELSDOWN KEY_IMAGES")
-        cls.values(KEY_NOTIFICATION_CENTER=0x1bc, KEY_PICKUP_PHONE=0x1bd, KEY_HANGUP_PHONE=0x1be, KEY_LINK_PHONE=0x1bf)
-        cls.add(0x1c0, "KEY_DEL_EOL KEY_DEL_EOS KEY_INS_LINE KEY_DEL_LINE")
-        cls.add(0x1d0, "KEY_FN KEY_FN_ESC KEY_FN_F1 KEY_FN_F2 KEY_FN_F3 KEY_FN_F4 KEY_FN_F5 KEY_FN_F6 KEY_FN_F7 KEY_FN_F8 KEY_FN_F9 KEY_FN_F10 KEY_FN_F11 KEY_FN_F12 KEY_FN_1 KEY_FN_2 KEY_FN_D KEY_FN_E KEY_FN_F KEY_FN_S KEY_FN_B KEY_FN_RIGHT_SHIFT")
-        cls.sequence("KEY_BRL_DOT", 0x1f1, 10, 1)
-        cls.sequence("KEY_NUMERIC_", 0x200, 10, 0)
-        cls.add(0x20a, "KEY_NUMERIC_STAR KEY_NUMERIC_POUND KEY_NUMERIC_A KEY_NUMERIC_B KEY_NUMERIC_C KEY_NUMERIC_D")
-        cls.values(KEY_CAMERA_FOCUS=0x210, KEY_WPS_BUTTON=0x211, KEY_TOUCHPAD_TOGGLE=0x212, KEY_TOUCHPAD_ON=0x213, KEY_TOUCHPAD_OFF=0x214, KEY_CAMERA_ZOOMIN=0x215, KEY_CAMERA_ZOOMOUT=0x216, KEY_CAMERA_UP=0x217, KEY_CAMERA_DOWN=0x218, KEY_CAMERA_LEFT=0x219, KEY_CAMERA_RIGHT=0x21a, KEY_ATTENDANT_ON=0x21b, KEY_ATTENDANT_OFF=0x21c, KEY_ATTENDANT_TOGGLE=0x21d, KEY_LIGHTS_TOGGLE=0x21e)
-        cls.add(0x220, "BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT BTN_GRIPL BTN_GRIPR BTN_GRIPL2 BTN_GRIPR2")
-        cls.values(KEY_ALS_TOGGLE=0x230, KEY_ROTATE_LOCK_TOGGLE=0x231, KEY_REFRESH_RATE_TOGGLE=0x232)
-        cls.add(0x240, "KEY_BUTTONCONFIG KEY_TASKMANAGER KEY_JOURNAL KEY_CONTROLPANEL KEY_APPSELECT KEY_SCREENSAVER KEY_VOICECOMMAND KEY_ASSISTANT KEY_KBD_LAYOUT_NEXT KEY_EMOJI_PICKER KEY_DICTATE KEY_CAMERA_ACCESS_ENABLE KEY_CAMERA_ACCESS_DISABLE KEY_CAMERA_ACCESS_TOGGLE KEY_ACCESSIBILITY KEY_DO_NOT_DISTURB KEY_BRIGHTNESS_MIN KEY_BRIGHTNESS_MAX KEY_EPRIVACY_SCREEN_ON KEY_EPRIVACY_SCREEN_OFF KEY_ACTION_ON_SELECTION KEY_CONTEXTUAL_INSERT KEY_CONTEXTUAL_QUERY")
+        cls._codes = {}
 
-        cls.add(0x260, "KEY_KBDINPUTASSIST_PREV KEY_KBDINPUTASSIST_NEXT KEY_KBDINPUTASSIST_PREVGROUP KEY_KBDINPUTASSIST_NEXTGROUP KEY_KBDINPUTASSIST_ACCEPT KEY_KBDINPUTASSIST_CANCEL KEY_RIGHT_UP KEY_RIGHT_DOWN KEY_LEFT_UP KEY_LEFT_DOWN KEY_ROOT_MENU KEY_MEDIA_TOP_MENU KEY_NUMERIC_11 KEY_NUMERIC_12 KEY_AUDIO_DESC KEY_3D_MODE KEY_NEXT_FAVORITE KEY_STOP_RECORD KEY_PAUSE_RECORD KEY_VOD KEY_UNMUTE KEY_FASTREVERSE KEY_SLOWREVERSE KEY_DATA KEY_ONSCREEN_KEYBOARD KEY_PRIVACY_SCREEN_TOGGLE KEY_SELECTIVE_SCREENSHOT KEY_NEXT_ELEMENT KEY_PREVIOUS_ELEMENT KEY_AUTOPILOT_ENGAGE_TOGGLE KEY_MARK_WAYPOINT KEY_SOS KEY_NAV_CHART KEY_FISHING_CHART KEY_SINGLE_RANGE_RADAR KEY_DUAL_RANGE_RADAR KEY_RADAR_OVERLAY KEY_TRADITIONAL_SONAR KEY_CLEARVU_SONAR KEY_SIDEVU_SONAR KEY_NAV_INFO KEY_BRIGHTNESS_MENU")
+        def add(start, names): cls._codes.update({name: start + i for i, name in enumerate(names.split())})
+        def values(**kwargs): cls._codes.update(kwargs)
+        def sequence(prefix, start, count, offset=1): cls._codes.update({f"{prefix}{i + offset}": start + i for i in range(count)})
+        def aliases(**kwargs): cls._codes.update({alias: cls._codes[target] for alias, target in kwargs.items()})
+        def limits(prefix, maximum): values(**{f"{prefix}_MAX": maximum, f"{prefix}_CNT": maximum + 1})
 
-        cls.sequence("KEY_MACRO", 0x290, 30)
-        cls.add(0x2b0, "KEY_MACRO_RECORD_START KEY_MACRO_RECORD_STOP KEY_MACRO_PRESET_CYCLE KEY_MACRO_PRESET1 KEY_MACRO_PRESET2 KEY_MACRO_PRESET3")
-        cls.add(0x2b8, "KEY_KBD_LCD_MENU1 KEY_KBD_LCD_MENU2 KEY_KBD_LCD_MENU3 KEY_KBD_LCD_MENU4 KEY_KBD_LCD_MENU5")
-        cls.values(KEY_PERFORMANCE=0x2bd)
-        cls.sequence("BTN_TRIGGER_HAPPY", 0x2c0, 40)
-        cls.values(KEY_MIN_INTERESTING=113, KEY_MAX=0x2ff, KEY_CNT=0x300)
-        cls.add(0, "REL_X REL_Y REL_Z REL_RX REL_RY REL_RZ REL_HWHEEL REL_DIAL REL_WHEEL REL_MISC")
-        cls.values(REL_RESERVED=0x0a, REL_WHEEL_HI_RES=0x0b, REL_HWHEEL_HI_RES=0x0c)
-        cls.limits("REL", 0x0f)
-        cls.add(0, "ABS_X ABS_Y ABS_Z ABS_RX ABS_RY ABS_RZ ABS_THROTTLE ABS_RUDDER ABS_WHEEL ABS_GAS ABS_BRAKE")
-        cls.add(0x10, "ABS_HAT0X ABS_HAT0Y ABS_HAT1X ABS_HAT1Y ABS_HAT2X ABS_HAT2Y ABS_HAT3X ABS_HAT3Y ABS_PRESSURE ABS_DISTANCE ABS_TILT_X ABS_TILT_Y ABS_TOOL_WIDTH")
-        cls.values(ABS_VOLUME=0x20, ABS_PROFILE=0x21, ABS_SND_PROFILE=0x22, ABS_MISC=0x28, ABS_RESERVED=0x2e)
-        cls.add(0x2f, "ABS_MT_SLOT ABS_MT_TOUCH_MAJOR ABS_MT_TOUCH_MINOR ABS_MT_WIDTH_MAJOR ABS_MT_WIDTH_MINOR ABS_MT_ORIENTATION ABS_MT_POSITION_X ABS_MT_POSITION_Y ABS_MT_TOOL_TYPE ABS_MT_BLOB_ID ABS_MT_TRACKING_ID ABS_MT_PRESSURE ABS_MT_DISTANCE ABS_MT_TOOL_X ABS_MT_TOOL_Y")
-        cls.limits("ABS", 0x3f)
-        cls.add(0, "SW_LID SW_TABLET_MODE SW_HEADPHONE_INSERT SW_RFKILL_ALL SW_MICROPHONE_INSERT SW_DOCK SW_LINEOUT_INSERT SW_JACK_PHYSICAL_INSERT SW_VIDEOOUT_INSERT SW_CAMERA_LENS_COVER SW_KEYPAD_SLIDE SW_FRONT_PROXIMITY SW_ROTATE_LOCK SW_LINEIN_INSERT SW_MUTE_DEVICE SW_PEN_INSERTED SW_MACHINE_COVER SW_USB_INSERT")
-        cls.limits("SW", 0x11)
-        cls.add(0, "MSC_SERIAL MSC_PULSELED MSC_GESTURE MSC_RAW MSC_SCAN MSC_TIMESTAMP")
-        cls.limits("MSC", 7)
-        cls.add(0, "LED_NUML LED_CAPSL LED_SCROLLL LED_COMPOSE LED_KANA LED_SLEEP LED_SUSPEND LED_MUTE LED_MISC LED_MAIL LED_CHARGING")
-        cls.limits("LED", 0x0f)
-        cls.add(0, "REP_DELAY REP_PERIOD")
-        cls.limits("REP", 1)
-        cls.add(0, "SND_CLICK SND_BELL SND_TONE")
-        cls.limits("SND", 7)
-        cls.add(0, "SND_PROFILE_SILENT SND_PROFILE_VIBRATE SND_PROFILE_RING")
-        cls.aliases(KEY_ALL_APPLICATIONS="KEY_DASHBOARD", KEY_ZOOM="KEY_FULL_SCREEN", KEY_SCREEN="KEY_ASPECT_RATIO", KEY_BRIGHTNESS_TOGGLE="KEY_DISPLAYTOGGLE", KEY_ROTATE_DISPLAY="KEY_DIRECTION", KEY_WIMAX="KEY_WWAN", KEY_BRIGHTNESS_ZERO="KEY_BRIGHTNESS_AUTO", BTN_MISC="BTN_0", BTN_LEFT="BTN_MOUSE", BTN_TRIGGER="BTN_JOYSTICK", BTN_TOOL_PEN="BTN_DIGI", BTN_GEAR_DOWN="BTN_WHEEL", BTN_TRIGGER_HAPPY="BTN_TRIGGER_HAPPY1", BTN_SOUTH="BTN_A", KEY_MACRO="KEY_MACRO")
+        add(0, "INPUT_PROP_POINTER INPUT_PROP_DIRECT INPUT_PROP_BUTTONPAD INPUT_PROP_SEMI_MT INPUT_PROP_TOPBUTTONPAD INPUT_PROP_POINTING_STICK INPUT_PROP_ACCELEROMETER INPUT_PROP_PRESSUREPAD")
+        limits("INPUT_PROP", 0x1f)
+        values(EV_SYN=0, EV_KEY=1, EV_REL=2, EV_ABS=3, EV_MSC=4, EV_SW=5, EV_LED=0x11, EV_SND=0x12, EV_REP=0x14, EV_FF=0x15, EV_PWR=0x16, EV_FF_STATUS=0x17)
+        limits("EV", 0x1f)
+        add(0, "SYN_REPORT SYN_CONFIG SYN_MT_REPORT SYN_DROPPED")
+        limits("SYN", 0xf)
+        add(0, "KEY_RESERVED")
+        add(1, "KEY_ESC KEY_1 KEY_2 KEY_3 KEY_4 KEY_5 KEY_6 KEY_7 KEY_8 KEY_9 KEY_0 KEY_MINUS KEY_EQUAL KEY_BACKSPACE KEY_TAB KEY_Q KEY_W KEY_E KEY_R KEY_T KEY_Y KEY_U KEY_I KEY_O KEY_P KEY_LEFTBRACE KEY_RIGHTBRACE KEY_ENTER KEY_LEFTCTRL KEY_A KEY_S KEY_D KEY_F KEY_G KEY_H KEY_J KEY_K KEY_L KEY_SEMICOLON KEY_APOSTROPHE KEY_GRAVE KEY_LEFTSHIFT KEY_BACKSLASH KEY_Z KEY_X KEY_C KEY_V KEY_B KEY_N KEY_M KEY_COMMA KEY_DOT KEY_SLASH KEY_RIGHTSHIFT KEY_KPASTERISK KEY_LEFTALT KEY_SPACE KEY_CAPSLOCK")
+        sequence("KEY_F", 59, 10)
+        add(69, "KEY_NUMLOCK KEY_SCROLLLOCK KEY_KP7 KEY_KP8 KEY_KP9 KEY_KPMINUS KEY_KP4 KEY_KP5 KEY_KP6 KEY_KPPLUS KEY_KP1 KEY_KP2 KEY_KP3 KEY_KP0 KEY_KPDOT")
+        add(85, "KEY_ZENKAKUHANKAKU KEY_102ND KEY_F11 KEY_F12 KEY_RO KEY_KATAKANA KEY_HIRAGANA KEY_HENKAN KEY_KATAKANAHIRAGANA KEY_MUHENKAN KEY_KPJPCOMMA KEY_KPENTER KEY_RIGHTCTRL KEY_KPSLASH KEY_SYSRQ KEY_RIGHTALT KEY_LINEFEED KEY_HOME KEY_UP KEY_PAGEUP KEY_LEFT KEY_RIGHT KEY_END KEY_DOWN KEY_PAGEDOWN KEY_INSERT KEY_DELETE KEY_MACRO KEY_MUTE KEY_VOLUMEDOWN KEY_VOLUMEUP KEY_POWER KEY_KPEQUAL KEY_KPPLUSMINUS KEY_PAUSE KEY_SCALE")
+        add(121, "KEY_KPCOMMA KEY_HANGEUL KEY_HANJA KEY_YEN KEY_LEFTMETA KEY_RIGHTMETA KEY_COMPOSE")
+        add(128, "KEY_STOP KEY_AGAIN KEY_PROPS KEY_UNDO KEY_FRONT KEY_COPY KEY_OPEN KEY_PASTE KEY_FIND KEY_CUT KEY_HELP KEY_MENU KEY_CALC KEY_SETUP KEY_SLEEP KEY_WAKEUP KEY_FILE KEY_SENDFILE KEY_DELETEFILE KEY_XFER KEY_PROG1 KEY_PROG2 KEY_WWW KEY_MSDOS KEY_COFFEE KEY_ROTATE_DISPLAY KEY_CYCLEWINDOWS KEY_MAIL KEY_BOOKMARKS KEY_COMPUTER KEY_BACK KEY_FORWARD KEY_CLOSECD KEY_EJECTCD KEY_EJECTCLOSECD KEY_NEXTSONG KEY_PLAYPAUSE KEY_PREVIOUSSONG KEY_STOPCD KEY_RECORD KEY_REWIND KEY_PHONE KEY_ISO KEY_CONFIG KEY_HOMEPAGE KEY_REFRESH KEY_EXIT KEY_MOVE KEY_EDIT KEY_SCROLLUP KEY_SCROLLDOWN KEY_KPLEFTPAREN KEY_KPRIGHTPAREN KEY_NEW KEY_REDO")
+        sequence("KEY_F", 183, 12, 13)
+        values(**dict(zip("KEY_PLAYCD KEY_PAUSECD KEY_PROG3 KEY_PROG4 KEY_ALL_APPLICATIONS KEY_SUSPEND KEY_CLOSE KEY_PLAY KEY_FASTFORWARD KEY_BASSBOOST KEY_PRINT KEY_HP KEY_CAMERA KEY_SOUND KEY_QUESTION KEY_EMAIL KEY_CHAT KEY_SEARCH KEY_CONNECT KEY_FINANCE KEY_SPORT KEY_SHOP KEY_ALTERASE KEY_CANCEL KEY_BRIGHTNESSDOWN KEY_BRIGHTNESSUP KEY_MEDIA KEY_SWITCHVIDEOMODE KEY_KBDILLUMTOGGLE KEY_KBDILLUMDOWN KEY_KBDILLUMUP KEY_SEND KEY_REPLY KEY_FORWARDMAIL KEY_SAVE KEY_DOCUMENTS KEY_BATTERY KEY_BLUETOOTH KEY_WLAN KEY_UWB KEY_UNKNOWN KEY_VIDEO_NEXT KEY_VIDEO_PREV KEY_BRIGHTNESS_CYCLE KEY_BRIGHTNESS_AUTO KEY_DISPLAY_OFF KEY_WWAN KEY_RFKILL KEY_MICMUTE".split(), range(200, 249))))
+        sequence("BTN_", 0x100, 10, 0)
+        add(0x110, "BTN_MOUSE BTN_RIGHT BTN_MIDDLE BTN_SIDE BTN_EXTRA BTN_FORWARD BTN_BACK BTN_TASK")
+        add(0x120, "BTN_JOYSTICK BTN_THUMB BTN_THUMB2 BTN_TOP BTN_TOP2 BTN_PINKIE BTN_BASE BTN_BASE2 BTN_BASE3 BTN_BASE4 BTN_BASE5 BTN_BASE6")
+        values(BTN_DEAD=0x12f)
+        add(0x130, "BTN_GAMEPAD BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR")
+        add(0x140, "BTN_DIGI BTN_TOOL_RUBBER BTN_TOOL_BRUSH BTN_TOOL_PENCIL BTN_TOOL_AIRBRUSH BTN_TOOL_FINGER BTN_TOOL_MOUSE BTN_TOOL_LENS BTN_TOOL_QUINTTAP BTN_STYLUS3 BTN_TOUCH BTN_STYLUS BTN_STYLUS2 BTN_TOOL_DOUBLETAP BTN_TOOL_TRIPLETAP BTN_TOOL_QUADTAP")
+        add(0x150, "BTN_WHEEL BTN_GEAR_UP")
+        values(KEY_HANGUEL=122, KEY_SCREENLOCK=152, KEY_DIRECTION=153, KEY_DASHBOARD=204, KEY_WIMAX=246, KEY_BRIGHTNESS_ZERO=244, KEY_ZOOM=0x174, KEY_SCREEN=0x177, KEY_BRIGHTNESS_TOGGLE=0x1af, BTN_A=0x130, BTN_B=0x131, BTN_X=0x133, BTN_Y=0x134, BTN_TRIGGER=0x120, BTN_TOOL_PEN=0x140, BTN_GEAR_DOWN=0x150, SW_RADIO=3)
+        add(0x160, "KEY_OK KEY_SELECT KEY_GOTO KEY_CLEAR KEY_POWER2 KEY_OPTION KEY_INFO KEY_TIME KEY_VENDOR KEY_ARCHIVE KEY_PROGRAM KEY_CHANNEL KEY_FAVORITES KEY_EPG KEY_PVR KEY_MHP KEY_LANGUAGE KEY_TITLE KEY_SUBTITLE KEY_ANGLE KEY_FULL_SCREEN KEY_MODE KEY_KEYBOARD KEY_ASPECT_RATIO KEY_PC KEY_TV KEY_TV2 KEY_VCR KEY_VCR2 KEY_SAT KEY_SAT2 KEY_CD KEY_TAPE KEY_RADIO KEY_TUNER KEY_PLAYER KEY_TEXT KEY_DVD KEY_AUX KEY_MP3 KEY_AUDIO KEY_VIDEO KEY_DIRECTORY KEY_LIST KEY_MEMO KEY_CALENDAR KEY_RED KEY_GREEN KEY_YELLOW KEY_BLUE KEY_CHANNELUP KEY_CHANNELDOWN KEY_FIRST KEY_LAST KEY_AB KEY_NEXT KEY_RESTART KEY_SLOW KEY_SHUFFLE KEY_BREAK KEY_PREVIOUS KEY_DIGITS KEY_TEEN KEY_TWEN")
+        add(0x1a0, "KEY_VIDEOPHONE KEY_GAMES KEY_ZOOMIN KEY_ZOOMOUT KEY_ZOOMRESET KEY_WORDPROCESSOR KEY_EDITOR KEY_SPREADSHEET KEY_GRAPHICSEDITOR KEY_PRESENTATION KEY_DATABASE KEY_NEWS KEY_VOICEMAIL KEY_ADDRESSBOOK KEY_MESSENGER KEY_DISPLAYTOGGLE KEY_SPELLCHECK KEY_LOGOFF KEY_DOLLAR KEY_EURO KEY_FRAMEBACK KEY_FRAMEFORWARD KEY_CONTEXT_MENU KEY_MEDIA_REPEAT KEY_10CHANNELSUP KEY_10CHANNELSDOWN KEY_IMAGES")
+        values(KEY_NOTIFICATION_CENTER=0x1bc, KEY_PICKUP_PHONE=0x1bd, KEY_HANGUP_PHONE=0x1be, KEY_LINK_PHONE=0x1bf)
+        add(0x1c0, "KEY_DEL_EOL KEY_DEL_EOS KEY_INS_LINE KEY_DEL_LINE")
+        add(0x1d0, "KEY_FN KEY_FN_ESC KEY_FN_F1 KEY_FN_F2 KEY_FN_F3 KEY_FN_F4 KEY_FN_F5 KEY_FN_F6 KEY_FN_F7 KEY_FN_F8 KEY_FN_F9 KEY_FN_F10 KEY_FN_F11 KEY_FN_F12 KEY_FN_1 KEY_FN_2 KEY_FN_D KEY_FN_E KEY_FN_F KEY_FN_S KEY_FN_B KEY_FN_RIGHT_SHIFT")
+        sequence("KEY_BRL_DOT", 0x1f1, 10, 1)
+        sequence("KEY_NUMERIC_", 0x200, 10, 0)
+        add(0x20a, "KEY_NUMERIC_STAR KEY_NUMERIC_POUND KEY_NUMERIC_A KEY_NUMERIC_B KEY_NUMERIC_C KEY_NUMERIC_D")
+        values(KEY_CAMERA_FOCUS=0x210, KEY_WPS_BUTTON=0x211, KEY_TOUCHPAD_TOGGLE=0x212, KEY_TOUCHPAD_ON=0x213, KEY_TOUCHPAD_OFF=0x214, KEY_CAMERA_ZOOMIN=0x215, KEY_CAMERA_ZOOMOUT=0x216, KEY_CAMERA_UP=0x217, KEY_CAMERA_DOWN=0x218, KEY_CAMERA_LEFT=0x219, KEY_CAMERA_RIGHT=0x21a, KEY_ATTENDANT_ON=0x21b, KEY_ATTENDANT_OFF=0x21c, KEY_ATTENDANT_TOGGLE=0x21d, KEY_LIGHTS_TOGGLE=0x21e)
+        add(0x220, "BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT BTN_GRIPL BTN_GRIPR BTN_GRIPL2 BTN_GRIPR2")
+        values(KEY_ALS_TOGGLE=0x230, KEY_ROTATE_LOCK_TOGGLE=0x231, KEY_REFRESH_RATE_TOGGLE=0x232)
+        add(0x240, "KEY_BUTTONCONFIG KEY_TASKMANAGER KEY_JOURNAL KEY_CONTROLPANEL KEY_APPSELECT KEY_SCREENSAVER KEY_VOICECOMMAND KEY_ASSISTANT KEY_KBD_LAYOUT_NEXT KEY_EMOJI_PICKER KEY_DICTATE KEY_CAMERA_ACCESS_ENABLE KEY_CAMERA_ACCESS_DISABLE KEY_CAMERA_ACCESS_TOGGLE KEY_ACCESSIBILITY KEY_DO_NOT_DISTURB KEY_BRIGHTNESS_MIN KEY_BRIGHTNESS_MAX KEY_EPRIVACY_SCREEN_ON KEY_EPRIVACY_SCREEN_OFF KEY_ACTION_ON_SELECTION KEY_CONTEXTUAL_INSERT KEY_CONTEXTUAL_QUERY")
 
-EventCodes.build()
+        add(0x260, "KEY_KBDINPUTASSIST_PREV KEY_KBDINPUTASSIST_NEXT KEY_KBDINPUTASSIST_PREVGROUP KEY_KBDINPUTASSIST_NEXTGROUP KEY_KBDINPUTASSIST_ACCEPT KEY_KBDINPUTASSIST_CANCEL KEY_RIGHT_UP KEY_RIGHT_DOWN KEY_LEFT_UP KEY_LEFT_DOWN KEY_ROOT_MENU KEY_MEDIA_TOP_MENU KEY_NUMERIC_11 KEY_NUMERIC_12 KEY_AUDIO_DESC KEY_3D_MODE KEY_NEXT_FAVORITE KEY_STOP_RECORD KEY_PAUSE_RECORD KEY_VOD KEY_UNMUTE KEY_FASTREVERSE KEY_SLOWREVERSE KEY_DATA KEY_ONSCREEN_KEYBOARD KEY_PRIVACY_SCREEN_TOGGLE KEY_SELECTIVE_SCREENSHOT KEY_NEXT_ELEMENT KEY_PREVIOUS_ELEMENT KEY_AUTOPILOT_ENGAGE_TOGGLE KEY_MARK_WAYPOINT KEY_SOS KEY_NAV_CHART KEY_FISHING_CHART KEY_SINGLE_RANGE_RADAR KEY_DUAL_RANGE_RADAR KEY_RADAR_OVERLAY KEY_TRADITIONAL_SONAR KEY_CLEARVU_SONAR KEY_SIDEVU_SONAR KEY_NAV_INFO KEY_BRIGHTNESS_MENU")
 
-class Pointer:
+        sequence("KEY_MACRO", 0x290, 30)
+        add(0x2b0, "KEY_MACRO_RECORD_START KEY_MACRO_RECORD_STOP KEY_MACRO_PRESET_CYCLE KEY_MACRO_PRESET1 KEY_MACRO_PRESET2 KEY_MACRO_PRESET3")
+        add(0x2b8, "KEY_KBD_LCD_MENU1 KEY_KBD_LCD_MENU2 KEY_KBD_LCD_MENU3 KEY_KBD_LCD_MENU4 KEY_KBD_LCD_MENU5")
+        values(KEY_PERFORMANCE=0x2bd)
+        sequence("BTN_TRIGGER_HAPPY", 0x2c0, 40)
+        values(KEY_MIN_INTERESTING=113, KEY_MAX=0x2ff, KEY_CNT=0x300)
+        add(0, "REL_X REL_Y REL_Z REL_RX REL_RY REL_RZ REL_HWHEEL REL_DIAL REL_WHEEL REL_MISC")
+        values(REL_RESERVED=0x0a, REL_WHEEL_HI_RES=0x0b, REL_HWHEEL_HI_RES=0x0c)
+        limits("REL", 0x0f)
+        add(0, "ABS_X ABS_Y ABS_Z ABS_RX ABS_RY ABS_RZ ABS_THROTTLE ABS_RUDDER ABS_WHEEL ABS_GAS ABS_BRAKE")
+        add(0x10, "ABS_HAT0X ABS_HAT0Y ABS_HAT1X ABS_HAT1Y ABS_HAT2X ABS_HAT2Y ABS_HAT3X ABS_HAT3Y ABS_PRESSURE ABS_DISTANCE ABS_TILT_X ABS_TILT_Y ABS_TOOL_WIDTH")
+        values(ABS_VOLUME=0x20, ABS_PROFILE=0x21, ABS_SND_PROFILE=0x22, ABS_MISC=0x28, ABS_RESERVED=0x2e)
+        add(0x2f, "ABS_MT_SLOT ABS_MT_TOUCH_MAJOR ABS_MT_TOUCH_MINOR ABS_MT_WIDTH_MAJOR ABS_MT_WIDTH_MINOR ABS_MT_ORIENTATION ABS_MT_POSITION_X ABS_MT_POSITION_Y ABS_MT_TOOL_TYPE ABS_MT_BLOB_ID ABS_MT_TRACKING_ID ABS_MT_PRESSURE ABS_MT_DISTANCE ABS_MT_TOOL_X ABS_MT_TOOL_Y")
+        limits("ABS", 0x3f)
+        add(0, "SW_LID SW_TABLET_MODE SW_HEADPHONE_INSERT SW_RFKILL_ALL SW_MICROPHONE_INSERT SW_DOCK SW_LINEOUT_INSERT SW_JACK_PHYSICAL_INSERT SW_VIDEOOUT_INSERT SW_CAMERA_LENS_COVER SW_KEYPAD_SLIDE SW_FRONT_PROXIMITY SW_ROTATE_LOCK SW_LINEIN_INSERT SW_MUTE_DEVICE SW_PEN_INSERTED SW_MACHINE_COVER SW_USB_INSERT")
+        limits("SW", 0x11)
+        add(0, "MSC_SERIAL MSC_PULSELED MSC_GESTURE MSC_RAW MSC_SCAN MSC_TIMESTAMP")
+        limits("MSC", 7)
+        add(0, "LED_NUML LED_CAPSL LED_SCROLLL LED_COMPOSE LED_KANA LED_SLEEP LED_SUSPEND LED_MUTE LED_MISC LED_MAIL LED_CHARGING")
+        limits("LED", 0x0f)
+        add(0, "REP_DELAY REP_PERIOD")
+        limits("REP", 1)
+        add(0, "SND_CLICK SND_BELL SND_TONE")
+        limits("SND", 7)
+        add(0, "SND_PROFILE_SILENT SND_PROFILE_VIBRATE SND_PROFILE_RING")
+        aliases(KEY_ALL_APPLICATIONS="KEY_DASHBOARD", KEY_ZOOM="KEY_FULL_SCREEN", KEY_SCREEN="KEY_ASPECT_RATIO", KEY_BRIGHTNESS_TOGGLE="KEY_DISPLAYTOGGLE", KEY_ROTATE_DISPLAY="KEY_DIRECTION", KEY_WIMAX="KEY_WWAN", KEY_BRIGHTNESS_ZERO="KEY_BRIGHTNESS_AUTO", BTN_MISC="BTN_0", BTN_LEFT="BTN_MOUSE", BTN_TRIGGER="BTN_JOYSTICK", BTN_TOOL_PEN="BTN_DIGI", BTN_GEAR_DOWN="BTN_WHEEL", BTN_TRIGGER_HAPPY="BTN_TRIGGER_HAPPY1", BTN_SOUTH="BTN_A", KEY_MACRO="KEY_MACRO")
+
+    @classmethod
+    def get_codes(cls):
+        if getattr(cls, "codes", False): return
+        cls.build()
+        cls.codes = cls._codes
+
+class Pointer(EventCodes):
     aliases = {}
     def __init__(self):
         global Pointer
         Pointer = self
-        if not Settings.virtual_pointer: return
-        self.get_codes()
+        super().__init__()
         p = "zwlr_virtual_pointer_manager_v1"
         vp = p.replace("_manager", "")
         WlInterface(vp, version=2, requests=[("motion", "uff"), ("motion_absolute", "uuuuu"), ("button", "uuu"), ("axis", "uuf"), ("frame", ""), ("axis_source", "u"), ("axis_stop", "uu"), ("axis_discrete", "uufi"), ("destroy", "")])
-        p = WlInterface(p, version=2, requests=[("create_virtual_pointer", "on", WlInterface.types("seat", vp)), ("destroy", ""), ("create_virtual_pointer_with_output", "oon", WlInterface.types("seat", "output", vp))])
-        if Wayland.interfaces.get(p.name.decode(), (0, 0))[1] == p.version:
-            seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
-            self.__class__.pointer = Wayland.registry.bind(p, *Wayland.interfaces[p.name.decode()]).create_virtual_pointer(seat)
-        super().__init__()
+        self.__class__.interface = WlInterface(p, version=2, requests=[("create_virtual_pointer", "on", WlInterface.types("seat", vp)), ("destroy", ""), ("create_virtual_pointer_with_output", "oon", WlInterface.types("seat", "output", vp))])
+        self.sync()
 
-    @staticmethod
-    def get_codes():
-        if getattr(Pointer, "keycodes", False): return
-        Pointer.keycodes = dict((i.split("BTN_", 1)[-1], v) for i, v in EventCodes.codes.items() if i.startswith("BTN_"))
+    @classmethod
+    def sync(cls):
+        if Settings.virtual_pointer:
+            if not hasattr(cls, "pointer") and Wayland.interfaces.get(cls.interface.name.decode(), (0, 0))[1] == cls.interface.version:
+                cls.pointer = Wayland.registry.bind(cls.interface, *Wayland.interfaces[cls.interface.name.decode()]).create_virtual_pointer(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
+        elif hasattr(cls, "pointer"):
+            cls.pointer.destroy()
+            del cls.pointer
+
+    @classmethod
+    def get_codes(cls):
+        if not hasattr(cls, "codes"):
+            super().get_codes()
+            cls.codes = dict((i.split("BTN_", 1)[-1], v) for i, v in cls.codes.items() if i.startswith("BTN_"))
 
     @staticmethod
     def alias(k):
@@ -1468,12 +1495,13 @@ class Pointer:
     def send(key="", hold=True, release=True):
         ok = key
         Pointer.get_codes()
-        if ok in Pointer.keycodes:
+        if ok in Pointer.codes:
             n = ok
         else:
             n = Pointer.alias(ok).upper()
-        key = Pointer.keycodes.get(n, None)
-        if key == None: return print("Pointer:", ok, "not in keycodes")
+        key = Pointer.codes.get(n, None)
+        print(key)
+        if key == None: return print("Pointer:", ok, "not in codes")
         if not hasattr(Pointer, "pointer"): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
@@ -1551,7 +1579,7 @@ class MaskKey(Key):
                 t = True
             if t: i.set_label(c)
 
-class Keyboard(LayerShell):
+class Keyboard(EventCodes, LayerShell):
     aliases = { "ctrl": "leftctrl", "super": "leftmeta", "shift": "leftshift", "alt": "leftalt", ",": "comma", ".": "dot", "-": "minus", "/": "slash", "\\": "backslash", ";": "semicolon", "=": "kpequal", "'": "apostrophe", "[": "leftbrace", "]": "rightbrace"}
 
     _modifiers = {
@@ -1599,13 +1627,12 @@ class Keyboard(LayerShell):
         DataSetting["Keyboard Position Y"] = self._y
 
     def __init__(self):
-        if not Settings.virtual_keyboard: return
         global Keyboard
         Keyboard = self
         keyboard_backend = "zwp_virtual_keyboard_manager_v1"
         vkb = keyboard_backend.replace("_manager", "")
         WlInterface(vkb, requests=[("keymap", "uhu"), ("key", "uuu"), ("modifiers", "uuuu"), ("destroy", "")])
-        kb = WlInterface(keyboard_backend, requests=[("create_virtual_keyboard", "on", WlInterface.types("seat", vkb))])
+        self.__class__.keyboard_interface = WlInterface(keyboard_backend, requests=[("create_virtual_keyboard", "on", WlInterface.types("seat", vkb))])
 
         input_backend = "zwp_input_method_manager_v2"
         ipm = input_backend.replace("_manager", "")
@@ -1614,23 +1641,12 @@ class Keyboard(LayerShell):
         WlInterface(ipp, requests=[("destroy", "")], events=[("text_input_rectangle", "iiii")])
         WlInterface(ipkg, requests=[("release", "")], events=[("keymap", "uhu"), ("key", "uuuu"), ("modifiers", "uuuuu"), ("repeat_info", "ii")])
         WlInterface(ipm, requests=[("commit_string", "s"), ("set_preedit_string", "sii"), ("delete_surrounding_text", "uu"), ("commit", "u"), ("get_input_popup_surface", "no", WlInterface.types(ipp, "surface")), ("grab_keyboard", "n",  WlInterface.types(ipkg)), ("destroy", "")], events=[("activate", ""), ("deactivate", ""), ("surrounding_text", "suu"), ("text_change_cause", "u"), ("content_type", "uu"), ("done", ""), ("unavailable", "")])
-        ip = WlInterface(input_backend, requests=[("get_input_method", "on", WlInterface.types("seat", ipm)), ("destroy", "")])
+        self.__class__.input_interface = WlInterface(input_backend, requests=[("get_input_method", "on", WlInterface.types("seat", ipm)), ("destroy", "")])
 
         text_backend = "zwp_text_input_manager_v3"
         tip = text_backend.replace("_manager", "")
         WlInterface(tip, requests=[("destroy", ""), ("enable", ""), ("disable", ""), ("set_surrounding_text", "sii"), ("set_text_change_cause", "u"), ("set_content_type", "uu"), ("set_cursor_rectangle", "iiii"), ("commit", "")], events=[("enter", "o", WlInterface.types("surface")), ("leave", "o", WlInterface.types("surface")), ("preedit_string", "?sii"), ("commit_string", "?s"), ("delete_surrounding_text", "uu"), ("done", "u")])
-        tb = WlInterface(text_backend, requests=[("destroy", ""), ("get_text_input", "no", WlInterface.types(tip, "seat"))])
-
-        if Wayland.interfaces.get(kb.name.decode(), (0, 0))[1] == kb.version and Wayland.interfaces.get(ip.name.decode(), (0, 0))[1] == ip.version and Wayland.interfaces.get(tb.name.decode(), (0, 0))[1] == tb.version:
-            seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
-            Keyboard.input_method = Wayland.registry.bind(WlInterface[input_backend], *Wayland.interfaces[input_backend]).get_input_method(seat)
-            Keyboard.text_input = Wayland.registry.bind(WlInterface[text_backend], *Wayland.interfaces[text_backend]).get_text_input(seat)
-            Keyboard.text_input.enable()
-            Keyboard.text_input.dispatcher(Keyboard.dispatcher)
-            Keyboard.input_method.dispatcher(Keyboard.dispatcher)
-            Keyboard.virtual_keyboard = Wayland.registry.bind(WlInterface[keyboard_backend], *Wayland.interfaces[keyboard_backend]).create_virtual_keyboard(seat)
-            seat.get_keyboard().dispatcher(Keyboard.keyboard_dispatcher)
-        else: return
+        self.__class__.text_interface = WlInterface(text_backend, requests=[("destroy", ""), ("get_text_input", "no", WlInterface.types(tip, "seat"))])
         super().__init__(layer="OVERLAY", anchor=(False, True, False, True), margin=(0, 0, 0, 0), target=True)
         m = Menu()
         it = Gio.MenuItem.new("move", "move")
@@ -1682,11 +1698,33 @@ class Keyboard(LayerShell):
         motion = Gtk.EventControllerMotion(propagation_limit=Gtk.PropagationLimit.NONE, propagation_phase=Gtk.PropagationPhase.CAPTURE)
         self.add_controller(motion)
         motion.bind_property("contains-pointer", self, "has-hover", DEFAULT_BIND)
+        self.sync()
 
-    @staticmethod
-    def get_codes():
-        if getattr(Keyboard, "keycodes", False): return
-        Keyboard.keycodes = dict((i.split("KEY_", 1)[-1], v) for i, v in EventCodes.codes.items() if i.startswith("KEY_"))
+    @classmethod
+    def sync(cls):
+        if Settings.virtual_keyboard:
+            seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
+            if Wayland.interfaces.get(cls.input_interface.name.decode(), (0, 0))[1] == cls.input_interface.version:
+                cls.input_method = Wayland.registry.bind(cls.input_interface, *Wayland.interfaces[cls.input_interface.name.decode()]).get_input_method(seat)
+                cls.input_method.dispatcher(cls.dispatcher)
+            if Wayland.interfaces.get(cls.text_interface.name.decode(), (0, 0))[1] == cls.text_interface.version:
+                cls.text_input = Wayland.registry.bind(cls.text_interface, *Wayland.interfaces[cls.text_interface.name.decode()]).get_text_input(seat)
+                cls.text_input.enable()
+                cls.text_input.dispatcher(cls.dispatcher)
+            if Wayland.interfaces.get(cls.keyboard_interface.name.decode(), (0, 0))[1] == cls.keyboard_interface.version:
+                cls.virtual_keyboard = Wayland.registry.bind(cls.keyboard_interface, *Wayland.interfaces[cls.keyboard_interface.name.decode()]).create_virtual_keyboard(seat)
+                seat.get_keyboard().dispatcher(cls.keyboard_dispatcher)
+        else:
+            for i in ("virtual_keyboard", "text_input", "input_method"):
+                if hasattr(cls, i):
+                    getattr(cls, i).destroy()
+                    delattr(cls, i)
+
+    @classmethod
+    def get_codes(cls):
+        if not hasattr(cls, "codes"):
+            super().get_codes()
+            cls.codes = dict((i.split("KEY_", 1)[-1], v) for i, v in cls.codes.items() if i.startswith("KEY_"))
 
     @staticmethod
     def close_button(b): b.get_root().close()
@@ -1757,11 +1795,10 @@ class Keyboard(LayerShell):
     def move_x(self, amount): self.do_move_stuff("x", amount)
     def move_y(self, amount): self.do_move_stuff("y", amount)
 
-    @staticmethod
-    def do():
-        if not hasattr(Keyboard, "virtual_keyboard"): return
-        if Keyboard.get_mapped(): Keyboard.close()
-        else: Keyboard.present()
+    def do(self):
+        if not hasattr(self, "virtual_keyboard"): return
+        if self.get_mapped(): self.close()
+        else: self.present()
 
     @staticmethod
     def on_click(*args):
@@ -1795,7 +1832,7 @@ class Keyboard(LayerShell):
         if not key: return
         Keyboard.get_codes()
         ok = key
-        if key in Keyboard.keycodes:
+        if key in Keyboard.codes:
             n = ok
         else:
             n = Keyboard.alias(key).upper()
@@ -1803,8 +1840,8 @@ class Keyboard(LayerShell):
         if m in Keyboard.modifiers:
             Keyboard.modifiers[m].set_active(hold)
             return
-        key = Keyboard.keycodes.get(n, None)
-        if key == None: return print("Keyboard:", ok, "not in keycodes")
+        key = Keyboard.codes.get(n, None)
+        if key == None: return print("Keyboard:", ok, "not in codes")
         if not hasattr(Keyboard, "virtual_keyboard"): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
@@ -1823,9 +1860,7 @@ class Keyboard(LayerShell):
         self.set_focus(None)
         self.set_focus(None)
         self.has_hover = True
-        if hasattr(Pointer, "pointer"):
-            Pointer.pointer.button(0, Pointer.keycodes["LEFT"], 0)
-            Gdk.Display.get_default().flush()
+        Pointer.send("BTN_LEFT")
         Adw.Window.present(self)
         if not hasattr(self, "_x"):
             self.realize()
@@ -2532,10 +2567,11 @@ class DesktopApp(ListObject):
 
     @staticmethod
     def items_changed(l, *_):
-        App.default.data.table_clear("Apps")
-        for i in l:
-            v = i.to_dict()
-            App.default.data.new(table="Apps", names=tuple(v.keys()), values=tuple(v.values()))
+        if Settings.apps:
+            App.default.data.table_clear("Apps")
+            for i in l:
+                v = i.to_dict()
+                App.default.data.new(table="Apps", names=tuple(v.keys()), values=tuple(v.values()))
 
     @staticmethod
     def update(*_):
@@ -2639,6 +2675,8 @@ class LastUsed(ListObject):
         for i in LastUsed.list:
             v = i.to_dict()
             App.default.data.new(table="Last Used", names=tuple(v.keys()), values=tuple(v.values()))
+
+LastUsed.list = List(LastUsed, unique="mimetype", list=True, static=True)
 
 class AppChooser(Window):
     uri = GObject.Property(type=str)
@@ -2790,6 +2828,7 @@ class AppEditor(Window):
         self.close()
 
 class Apps(LayerShell):
+    wm_connect = False
     drop_target_gtypes = (DesktopApp,)
 
     search = GObject.Property(type=Gtk.SearchEntry)
@@ -2806,15 +2845,13 @@ class Apps(LayerShell):
         global Apps
         Apps = self
         super().__init__(layer=("OVERLAY" if hasattr(Wayfire, "connection") else "TOP"), target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
-        LastUsed.list = List(LastUsed, unique="mimetype", static=True, list=App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
         self.set_content(Gtk.Overlay(hexpand=True, vexpand=True, child=self.search))
         self.filters = Gtk.EveryFilter()
-        s = Gtk.StringFilter.new(Gtk.PropertyExpression.new(DesktopApp, None, "name"))
-        self.search.bind_property("text", s, "search", DEFAULT_BIND)
-        self.filters.append(s)
+        self.filters.append(Gtk.StringFilter.new(Gtk.PropertyExpression.new(DesktopApp, None, "name")))
+        self.search.bind_property("text", self.filters[-1], "search", DEFAULT_BIND)
         filter = Gtk.FilterListModel(filter=self.filters, model=DesktopApp.list)
         gridview = Gtk.GridView(single_click_activate=True, factory=DesktopAppItem.factory, min_columns=6, model=Gtk.NoSelection(model=filter))
         gridview.set_css_classes([])
@@ -2832,9 +2869,22 @@ class Apps(LayerShell):
         self.default_menu.append_section(None, Menu({"Show Hidden": "win.show-hidden", "Reload": "win.action::Reload", "Add New": "win.action::Add New"}))
         self.add_action(Gio.SimpleAction.new("action", get_variant("str").get_type()))
         self.lookup_action("action").connect("activate", self.__class__.act)
-        DesktopApp.update()
-        WM.connect("notify::is-overview", self.__class__.overview_changed)
         App.default.set_accels_for_action("win.show-hidden", ["<primary>h"])
+        self.sync()
+
+    @classmethod
+    def sync(cls):
+        if cls.wm_connect: WM.disconnect(cls.wm_connect)
+        if Settings.apps:
+            cls.wm_connect = WM.connect("notify::is-overview", cls.overview_changed)
+            LastUsed.list = List(LastUsed, unique="mimetype", static=True, list=App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
+            DesktopApp.update()
+        else:
+            cls.wm_connect = False
+            LastUsed.list.replace([])
+            for i in getattr(DesktopApp, "monitors", []): i.cancel()
+            DesktopApp.monitors = []
+            DesktopApp.list.get_model().replace([])
 
     @staticmethod
     def sort_bind(b, v):
@@ -3629,6 +3679,7 @@ class Screenshot:
 
 class Player(Window):
     players = []
+    signals = []
     current = 0
     loops = {"None": "consecutive", "Track": "repeat-song", "Playlist": "repeat"}
     properties_iface = "org.freedesktop.DBus.Properties"
@@ -3711,15 +3762,23 @@ class Player(Window):
         overlay.add_overlay(header)
         self.__class__.player_iface = self.__class__.iface + ".Player"
         self.__class__.path = "/" + self.__class__.iface.replace(".", "/")
-        if SESSION:
-            SESSION.signal_subscribe(None, "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, self.on_name_owner_changed)
-            proxy = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", None)
-            res = proxy.call_sync("ListNames", None, Gio.DBusCallFlags.NONE, -1, None)
-            names = res.unpack()[0]
-            for n in names:
-                if n.startswith(Player.iface + ".") and n not in self.__class__.players: self.__class__.players.append(n)
-            SESSION.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", Player.path, None, Gio.DBusSignalFlags.NONE, self.__class__.properties_changed)
-        self.__class__.update()
+        self.sync()
+
+    @classmethod
+    def sync(cls):
+        if Settings.player_agent:
+            if SESSION:
+                proxy = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", None)
+                res = proxy.call_sync("ListNames", None, Gio.DBusCallFlags.NONE, -1, None)
+                names = res.unpack()[0]
+                for n in names:
+                    if n.startswith(Player.iface + ".") and n not in cls.players: cls.players.append(n)
+                cls.signals.append(SESSION.signal_subscribe(None, "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, cls.on_name_owner_changed))
+                cls.signals.append(SESSION.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", Player.path, None, Gio.DBusSignalFlags.NONE, cls.properties_changed))
+        elif SESSION:
+            for i in cls.signals: SESSION.signal_unsubscribe(i)
+            cls.signals = []
+            cls.players = []
 
     @staticmethod
     def on_key_pressed(e, v, c, s):
@@ -4010,7 +4069,7 @@ class Vault(ListObject):
         if not self.is_locked:
             for k, v in Vault.sync_all().items():
                 if k == self.cypherdir:
-                    try: Spawner(f"/usr/bin/fusermount3 -u \"{v}\"")
+                    try: Spawner(f"fusermount3 -u \"{v}\"")
                     except Exception as e: print("Vault:", e)
         Vault.sync_all()
 
@@ -4460,7 +4519,9 @@ class Settings(Window):
             if hasattr(p, "setup_header"): p.setup_header(header)
             if page == "Portal":
                 s = Gtk.Switch()
+                self.portals = DataSetting["Portals"] != False
                 self.bind_property("portals", s, "active", SYNC_BIND)
+                self.connect("notify::portals", self.__class__.do_changed)
                 header.pack_end(s)
             if page == "User":
                 self.avatar = Adw.Avatar(show_initials=True, size=192)
@@ -4556,25 +4617,6 @@ class Settings(Window):
                 g.add(Button(t=Adw.ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
-        if self.portals:
-            Portal.dbus = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, Portal.handle_dbus)
-            Permission.dbus = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), Portal.handle_dbus)
-            d = f"{INFO['ID']}.desktop"
-            if not FLATPAK_ID:
-                try:
-                    Install.do_desktop(INFO)
-                    if Spawner("/usr/bin/xdg-settings get default-web-browser").output.strip() != d: Spawner(f"/usr/bin/xdg-settings set default-web-browser {d}")
-                except: pass
-            try:
-                for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
-            except: pass
-        Authorize.start()
-        if GLib.getenv("NIRI_SOCKET"): Niri()
-        if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
-        if self.wayland_client: Wayland()
-        if self.player_agent and SESSION: Player()
-        DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
-        Clipboard.pause = DataSetting["Clipboard Pause"] or False
 
     def popout_button(self, content, header):
         toolbar = header.get_ancestor(Adw.ToolbarView)
@@ -4723,32 +4765,45 @@ class Settings(Window):
         name = Settings.to_name(p if isinstance(p, str) else (p.get_name()).lower().replace("-", "_").replace(" ", "_"))
         prop = getattr(self.__class__, name, None)
         if not prop: return
+        namespace, get_name = Settings.name_to_portal(name)
+        if get and not namespace: return
         title = prop.nick or name.replace("_", " ").title()
         v = getattr(self, name, None)
         value = None
         if isinstance(v, Gdk.RGBA):
-            if name == "accent_color":
+            if not get and name == "accent_color":
                 DataSetting[title] = Palette.get_hex(v)
             value = GLib.Variant.new_tuple(*tuple(GLib.Variant("d", i) for i in RGBA.rgb(v, True)))
         if isinstance(v, Pango.FontDescription):
             v = v.to_string()
         if type(v) == str:
-            DataSetting[title] = v
+            if not get:
+                DataSetting[title] = v
             value = get_variant(v)
         if type(v) == bool:
-            DataSetting[title] = v
+            if not get:
+                DataSetting[title] = v
             if name in ("high_contrast", "reduced_motion"):
                 value = GLib.Variant.new_uint32(int(v))
             else:
                 value = get_variant(v)
         if type(v) == float:
-            DataSetting[title] = v
+            if not get:
+                DataSetting[title] = v
             value = get_variant(self.text_scaling_factor)
         if name == "color_scheme":
-            DataSetting[title] = "Light" if v == Adw.ColorScheme.FORCE_LIGHT else "Dark"
+            if not get:
+                DataSetting[title] = "Light" if v == Adw.ColorScheme.FORCE_LIGHT else "Dark"
             value = GLib.Variant.new_uint32(1 if v == Adw.ColorScheme.FORCE_DARK else 2 if v == Adw.ColorScheme.FORCE_LIGHT else 0)
-        namespace, name = Settings.name_to_portal(name)
-        if get: return (namespace, name, value) if namespace else None
+        if get: return (namespace, get_name, value)
+        if name == "apps": return Apps.sync()
+        if name == "portals": return Portal.sync()
+        if name == "player_agent": return Player.sync()
+        if name == "virtual_keyboard": return Keyboard.sync()
+        if name == "virtual_pointer": return Pointer.sync()
+        if name == "polkit_agent": return Authorize.sync()
+        if name == "background": return Background.sync()
+        if name == "wallpaper": return Wallpaper.sync()
         if name.startswith("disable-"): App.default.get_dbus_connection().emit_signal(None, PORTAL_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (f"{PT_ID}.Lockdown", {name: value}, tuple())))
         if name == "user-avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
@@ -4767,20 +4822,25 @@ class Authorize(EntryPrompt):
         self.set_heading(message)
         self.present()
 
-    @staticmethod
-    def start():
+    @classmethod
+    def sync(cls):
         AU_ID = "org.freedesktop.PolicyKit1"
-        AUTHENTICATION_DBUS = {
-            f"{AU_ID}.AuthenticationAgent": {
-                "methods": {
-                  "BeginAuthentication": { "action_id": { "direction": "in", "type": "s" }, "message": { "direction": "in", "type": "s" }, "icon_name": { "direction": "in", "type": "s" }, "details": { "direction": "in", "type": "a{ss}" }, "cookie": { "direction": "in", "type": "s" }, "identities": { "direction": "in", "type": "a(sa{sv})" } },
-                  "CancelAuthentication": { "cookie": { "direction": "in", "type": "s" }, },
-        },}}
-        if Settings.polkit_agent and SYSTEM:
+        if not hasattr(cls, "dbus") and SYSTEM:
+            AUTHENTICATION_DBUS = {
+                f"{AU_ID}.AuthenticationAgent": {
+                    "methods": {
+                      "BeginAuthentication": { "action_id": { "direction": "in", "type": "s" }, "message": { "direction": "in", "type": "s" }, "icon_name": { "direction": "in", "type": "s" }, "details": { "direction": "in", "type": "a{ss}" }, "cookie": { "direction": "in", "type": "s" }, "identities": { "direction": "in", "type": "a(sa{sv})" } },
+                      "CancelAuthentication": { "cookie": { "direction": "in", "type": "s" }, },
+            },}}
             try:
-                AUTHENTICATION_AGENT = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, connection=SYSTEM)
-                Gio.DBusProxy.new_sync(AUTHENTICATION_AGENT.connection, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None).call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], AUTHENTICATION_AGENT.path)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
-            except Exception as e: print("PolkitAgent:", e)
+                cls.dbus = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, connection=SYSTEM)
+            except Exception as e: print("Polkit:", e)
+        if hasattr(cls, "dbus"):
+            proxy = Gio.DBusProxy.new_sync(cls.dbus.connection, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None)
+            if Settings.polkit_agent: proxy.call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], cls.dbus.path)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
+            else:
+                try: proxy.call_sync("UnregisterAuthenticationAgent", GLib.Variant("((sa{sv})s)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), cls.dbus.path)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
+                except: pass
 
     @staticmethod
     def do(self, r):
@@ -5950,9 +6010,11 @@ class PipewireManager(Adw.Bin):
         self.decoder = JSONDecoder()
         self.utf8_decoder = getincrementaldecoder("utf-8")()
         self.buffer = ""
-        self.process = Popen(["pw-dump", "-m", "--no-colors", "--raw"], stdout=PIPE, stderr=DEVNULL, bufsize=0)
-        fd = self.process.stdout.fileno()
-        GLib.io_add_watch(fd, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.on_stdout)
+        from shutil import which
+        if which("pw-dump"):
+            self.process = Popen(["pw-dump", "-m", "--no-colors", "--raw"], stdout=PIPE, stderr=DEVNULL, bufsize=0)
+            fd = self.process.stdout.fileno()
+            GLib.io_add_watch(fd, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.on_stdout)
 
     def on_stdout(self, fd, condition):
         if condition & GLib.IOCondition.HUP: return False
@@ -6010,16 +6072,16 @@ class App(App):
     def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
         if i == PL_ID: return Player.handle_dbus(dbus=dbus, connection=connection, sender=sender, path=path, i=i, m=m, p=p, inv=inv)
         if m in ("Controllers", "Audio", "Vaults", "Notifications", "Clipboard"): Settings.toggle_popout(m)
-        if m == "CursorButton" and getattr(Pointer, "instance", False): Pointer.send(key=p[0], hold=p[1], release=p[2])
-        if m == "CursorScroll" and getattr(Pointer, "instance", False): Pointer.scroll(x=p[0], y=p[1])
-        if m == "CursorMotion" and getattr(Pointer, "instance", False): Pointer.mouse(x=p[0], y=p[1])
+        if m == "CursorButton": Pointer.send(key=p[0], hold=p[1], release=p[2])
+        if m == "CursorScroll": Pointer.scroll(x=p[0], y=p[1])
+        if m == "CursorMotion": Pointer.mouse(x=p[0], y=p[1])
         if m == "ScreenRecord": ScreenCast(audio_select=True)
         if m == "Settings": Settings.do()
         if m == "Screenshot": return Screenshot.do(data=inv or False)
         if m == "ScreenshotArea": return Screenshot.do(data=inv or False, interactive=True)
         if m == "Exit": sys.exit()
-        if m == "Key" and getattr(Keyboard, "instance", False): Keyboard.send(key=p[0], hold=p[1], release=p[2])
-        if m == "Keyboard" and getattr(Keyboard, "instance", False): Keyboard.do()
+        if m == "Key": Keyboard.send(key=p[0], hold=p[1], release=p[2])
+        if m == "Keyboard": Keyboard.do()
         if m == "Copy": Clipboard.set(p[0])
         if m == "Paste":
             v = ""
@@ -6060,7 +6122,28 @@ class App(App):
         App.default.about.present(Settings if Settings.get_visible() and Settings.get_mapped() else None)
 
 class Portal:
-    dbus = None
+    def __init__(self):
+        self.__class__.dbus = DBUS(PORTAL_DBUS, f"{PT_ID}.desktop.Shell", PORTAL_PATH, self.handle_dbus, register=False)
+        Permission.dbus = DBUS(PERMISSION_STORE_DBUS, f"{PT_ID}.PermissionStore", DBUS.path(f"{PT_ID}.PermissionStore"), self.handle_dbus, register=False)
+        self.sync()
+
+    @classmethod
+    def sync(cls):
+        if Settings.portals:
+            cls.dbus.register()
+            Permission.dbus.register()
+            d = f"{INFO['ID']}.desktop"
+            if not FLATPAK_ID:
+                try:
+                    Install.do_desktop(INFO)
+                    if Spawner("xdg-settings get default-web-browser").output.strip() != d: Spawner(f"xdg-settings set default-web-browser {d}")
+                except: pass
+            try:
+                for i in INFO["MimeTypes"]: Spawner(f"gio mime {i} {d}")
+            except: pass
+        else:
+            cls.dbus.unregister()
+            Permission.dbus.unregister()
 
     @staticmethod
     def handle_dbus(dbus=None, connection=None, sender=None, path=None, i="", m="", p=None, inv=None):
@@ -6324,7 +6407,7 @@ keyboard .key#Esc label { transform: scale(1.25); }
 .clipboard colorbutton button,
 .clipboard colorbutton colorswatch { border-radius: 0px; padding: 0px; border: none; }
 .clipboard masonry view { margin-top: 0px; }
-.clipboard overlay flowbox image { -gtk-icon-size: 44px; }
+.clipboard flowbox image { -gtk-icon-size: 44px; }
 .clipboard .close-button { padding: 0px; min-width: 24px; min-height: 24px; }
 .clipboard masonry column > clipboard > button { margin: 6px; opacity: 0; transition: all 0.3s; }
 .clipboard masonry column > clipboard:hover > button,
@@ -6387,6 +6470,20 @@ except:
 
 def main():
     Settings()
+    Portal()
+    Authorize.sync()
+    if GLib.getenv("NIRI_SOCKET"): Niri()
+    if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
+    Wayland()
+    Wallpaper()
+    Background()
+    Apps()
+    Keyboard()
+    Pointer()
+    ImageCopy()
+    Player()
+    DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
+    Clipboard.pause = DataSetting["Clipboard Pause"] or False
     App.default.main(css=APP_CSS)
 
 if __name__ == "__main__": main()
