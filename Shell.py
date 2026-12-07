@@ -191,6 +191,11 @@ except:
     print("No Gtk4LayerShell")
 
 try:
+    gtk = CDLL("libgtk-4.so")
+except:
+    gtk = CDLL("libgtk-4.so.1")
+
+try:
     from Utils import *
 except ModuleNotFoundError:
     try:
@@ -198,6 +203,19 @@ except ModuleNotFoundError:
     except ModuleNotFoundError:
         print("No Utils")
         sys.exit()
+
+try:
+    adw = CDLL("libadwaita-1.so")
+except:
+    adw = CDLL("libadwaita-1.so.0")
+
+adw.adw_settings_get_default.restype = c_void_p
+adw_settings = adw.adw_settings_get_default()
+
+adw.adw_settings_start_override.argtypes = [c_void_p]
+for name in ("system_supports_color_schemes", "high_contrast", "color_scheme"):
+    getattr(adw, f"adw_settings_override_{name}").argtypes = [c_void_p, c_int]
+adw.adw_settings_override_color_scheme.argtypes = [c_void_p, c_int]
 
 from io import FileIO
 from re import compile as Regex
@@ -288,11 +306,6 @@ try:
     wayland = CDLL("libwayland-client.so")
 except:
     wayland = CDLL("libwayland-client.so.0")
-
-try:
-    gtk = CDLL("libgtk-4.so")
-except:
-    gtk = CDLL("libgtk-4.so.1")
 
 try:
     gbm = CDLL("libgbm.so.1")
@@ -4604,7 +4617,10 @@ class Settings(Window):
                         v = DataSetting[title]
                         setattr(self, i, v if v != None else prop.default)
                         if i == "reduced_motion": self.bind_property(i, Gtk.Settings.get_default(), "gtk-interface-reduced-motion", DEFAULT_BIND)
-                        if i == "high_contrast": self.bind_property(i, Gtk.Settings.get_default(), "gtk-interface-contrast", DEFAULT_BIND, self.__class__.contrast_bind)
+                        if i == "high_contrast":
+                            self.bind_property(i, Gtk.Settings.get_default(), "gtk-interface-contrast", DEFAULT_BIND, self.__class__.contrast_bind)
+                            adw.adw_settings_start_override(adw_settings)
+                            adw.adw_settings_override_high_contrast(adw_settings, bool(v))
                         if i == "primary_selection": self.bind_property(i, Gtk.Settings.get_default(), "gtk-enable-primary-paste", DEFAULT_BIND)
                         r = Adw.SwitchRow()
                         self.bind_property(i, r, "active", SYNC_BIND)
@@ -4804,6 +4820,9 @@ class Settings(Window):
         if name == "polkit_agent": return Authorize.sync()
         if name == "background": return Background.sync()
         if name == "wallpaper": return Wallpaper.sync()
+        if name == "high_contrast":
+            adw.adw_settings_start_override(adw_settings)
+            adw.adw_settings_override_high_contrast(adw_settings, bool(v))
         if name.startswith("disable-"): App.default.get_dbus_connection().emit_signal(None, PORTAL_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (f"{PT_ID}.Lockdown", {name: value}, tuple())))
         if name == "user-avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
