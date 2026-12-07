@@ -393,19 +393,27 @@ class WlProxy(GObject.Object):
                 arguments, interface = WlArgument.from_args([("u", name), ("s", interface.name), ("u", version), interface])
                 return WlProxy(interface, wayland.wl_proxy_marshal_array_constructor_versioned(self.pointer, opcode, arguments, byref(interface), version))
             else:
-                signature = method.signature.decode().replace("?", "")
+                signature = method.signature.decode()
                 _args = []
                 current = -1
                 new_id_n = -1
+                nullable = False
                 for i in signature:
-                    if i == "n":
+                    if i == "?":
+                        nullable = True
+                    elif i == "n":
                         new_id_n += 1
                         n = new_id_n
                         if current >= 0:
                             n += current or 1
                         _args.append(method.types[n][0])
+                        if nullable:
+                            nullable = False
                     else:
                         current += 1
+                        if nullable:
+                            nullable = False
+                            if current >= len(args): continue
                         v = args[current]
                         if isinstance(v, WlProxy):
                             v = v.pointer
@@ -500,18 +508,22 @@ for i in ("display", "seat", "keyboard", "pointer", "surface", "output", "regist
 class Wayland:
     def __init__(self):
         if Settings.wayland_client:
-            Wayland.registry = WlProxy(WlInterface["display"], gtk_get_pointer(Gdk.Display.get_default(), "gdk_wayland_display_get_wl_display")).get_registry()
-            Wayland.registry.dispatcher(Wayland.registry_dispatcher)
-            Wayland.interfaces = {}
+            self.__class__.registry = WlProxy(WlInterface["display"], gtk_get_pointer(Gdk.Display.get_default(), "gdk_wayland_display_get_wl_display")).get_registry()
+            self.__class__.registry.dispatcher(self.__class__.registry_dispatcher)
+            self.__class__.interfaces = {}
             Gdk.Display.get_default().sync()
         else:
-            Wayland.interfaces = {}
+            self.__class__.interfaces = {}
 
-    @staticmethod
-    def registry_dispatcher(proxy, event, args):
+    @classmethod
+    def registry_dispatcher(cls, proxy, event, args):
         if event == "global":
             name, interface, version = args
-            Wayland.interfaces[interface] = (name, version)
+            cls.interfaces[interface] = (name, version)
+
+    @classmethod
+    def bind(cls, interface):
+        if cls.interfaces.get(interface.name.decode(), (-1, -1))[1] == interface.version: return cls.registry.bind(interface, *cls.interfaces[interface.name.decode()])
 
 class LayerShell(Window):
     def __init__(self, layer="BACKGROUND", keyboard_mode="NONE", exclusive_zone=-1, anchor=(True, True, True, True), target=False, margin=(0, 0, 0, 0), css_name=None):
@@ -876,8 +888,7 @@ class GamepadEmulator:
             ioctl(self.fd, 0x5502)
             close(self.fd)
         except: pass
-        if hasattr(self, "fd"):
-            del self.fd
+        if hasattr(self, "fd"): del self.fd
 
     def emit(self, etype, code, value):
         if not hasattr(self, "fd"): return
@@ -1213,12 +1224,12 @@ class Controller(GObject.Object):
         if name == "ps" and not v:
             self.desktop = not self.desktop
             return
-        if hasattr(Keyboard, "virtual_keyboard") and Keyboard.get_mapped(): return self.keyboard_handle(Keyboard, name, v)
+        if getattr(Keyboard, "virtual_keyboard", None) and Keyboard.get_mapped(): return self.keyboard_handle(Keyboard, name, v)
         if not self.desktop and hasattr(self, "emulator"):
             self.emulator.handle(name, v)
             return
         if not self.desktop: return
-        if WM.is_overview and hasattr(Niri, "connection"):
+        if WM.is_overview and getattr(Niri, "connection", None):
             if name in ("rx", "ry"):
                 if getattr(self, "r_reseted", False):
                     if v > 128:
@@ -1229,7 +1240,7 @@ class Controller(GObject.Object):
             elif name == "ly" and self.mouse("l"): Gdk.Display.get_default().flush()
         else:
             if name == "ry" and (self.mouse("l") or self.scroll("r")): Gdk.Display.get_default().flush()
-        if name == "r3" and v and hasattr(Niri, "connection"): Niri.request("Action", { "ToggleOverview": {}})
+        if name == "r3" and v and getattr(Niri, "connection", None): Niri.request("Action", { "ToggleOverview": {}})
         if name == "l3" and v: self.comboed.add("l3")
         if name == "cross":
             if getattr(self, "ps", False) and v:
@@ -1257,7 +1268,7 @@ class Controller(GObject.Object):
                 self.comboed.add("ps")
                 self.comboed.add(name)
                 call(i=PL_ID, m="Shift")
-            elif WM.is_overview and v and hasattr(Niri, "connection"): Niri.request("Action", { "CloseWindow": {} })
+            elif WM.is_overview and v and getattr(Niri, "connection", None): Niri.request("Action", { "CloseWindow": {} })
         if name == "r2":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
@@ -1297,7 +1308,7 @@ class Controller(GObject.Object):
                 call(i=PL_ID, m="Backward")
             elif v and Pointer: Pointer.send("SIDE")
         if name in ("up", "down", "left", "right"):
-            if WM.is_overview and v and hasattr(Niri, "connection"):
+            if WM.is_overview and v and getattr(Niri, "connection", None):
                 self.comboed.add(name)
                 Niri.request("Action", { f"Focus{'Workspace' if name in ('up', 'down') else 'Column'}{name.title()}": {} })
             elif getattr(self, "r2", False) and name in ("up", "down"):
@@ -1327,8 +1338,7 @@ class Controller(GObject.Object):
         self.type = "none"
         self.desktop = self.emulate_xbox_gamepad = False
         self.grabbed = False
-        if hasattr(self, "fd"):
-            del self.fd
+        if hasattr(self, "fd"): del self.fd
         self.audio_output = "None"
         self.__class__.list.remove(self)
 
@@ -1479,21 +1489,24 @@ class Pointer(EventCodes):
         p = "zwlr_virtual_pointer_manager_v1"
         vp = p.replace("_manager", "")
         WlInterface(vp, version=2, requests=[("motion", "uff"), ("motion_absolute", "uuuuu"), ("button", "uuu"), ("axis", "uuf"), ("frame", ""), ("axis_source", "u"), ("axis_stop", "uu"), ("axis_discrete", "uufi"), ("destroy", "")])
-        self.__class__.interface = WlInterface(p, version=2, requests=[("create_virtual_pointer", "on", WlInterface.types("seat", vp)), ("destroy", ""), ("create_virtual_pointer_with_output", "oon", WlInterface.types("seat", "output", vp))])
+        self.__class__.interface = WlInterface(p, version=2, requests=[("create_virtual_pointer", "?on", WlInterface.types("seat", vp)), ("destroy", ""), ("create_virtual_pointer_with_output", "?o?on", WlInterface.types("seat", "output", vp))])
         self.sync()
 
     @classmethod
     def sync(cls):
         if Settings.virtual_pointer:
-            if not hasattr(cls, "pointer") and Wayland.interfaces.get(cls.interface.name.decode(), (0, 0))[1] == cls.interface.version:
-                cls.pointer = Wayland.registry.bind(cls.interface, *Wayland.interfaces[cls.interface.name.decode()]).create_virtual_pointer(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
-        elif hasattr(cls, "pointer"):
+            if not getattr(cls, "pointer", None):
+                point_manager = Wayland.bind(cls.interface)
+                if point_manager:
+                    cls.pointer = point_manager.create_virtual_pointer()
+                    point_manager.destroy()
+        elif getattr(cls, "pointer", None):
             cls.pointer.destroy()
             del cls.pointer
 
     @classmethod
     def get_codes(cls):
-        if not hasattr(cls, "codes"):
+        if not getattr(cls, "codes", None):
             super().get_codes()
             cls.codes = dict((i.split("BTN_", 1)[-1], v) for i, v in cls.codes.items() if i.startswith("BTN_"))
 
@@ -1513,9 +1526,8 @@ class Pointer(EventCodes):
         else:
             n = Pointer.alias(ok).upper()
         key = Pointer.codes.get(n, None)
-        print(key)
         if key == None: return print("Pointer:", ok, "not in codes")
-        if not hasattr(Pointer, "pointer"): return
+        if not getattr(Pointer, "pointer", None): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
                 Pointer.pointer.button(0, key, int(hold if n == 0 else not release))
@@ -1717,25 +1729,34 @@ class Keyboard(EventCodes, LayerShell):
     def sync(cls):
         if Settings.virtual_keyboard:
             seat = WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat"))
-            if Wayland.interfaces.get(cls.input_interface.name.decode(), (0, 0))[1] == cls.input_interface.version:
-                cls.input_method = Wayland.registry.bind(cls.input_interface, *Wayland.interfaces[cls.input_interface.name.decode()]).get_input_method(seat)
-                cls.input_method.dispatcher(cls.dispatcher)
-            if Wayland.interfaces.get(cls.text_interface.name.decode(), (0, 0))[1] == cls.text_interface.version:
-                cls.text_input = Wayland.registry.bind(cls.text_interface, *Wayland.interfaces[cls.text_interface.name.decode()]).get_text_input(seat)
-                cls.text_input.enable()
-                cls.text_input.dispatcher(cls.dispatcher)
-            if Wayland.interfaces.get(cls.keyboard_interface.name.decode(), (0, 0))[1] == cls.keyboard_interface.version:
-                cls.virtual_keyboard = Wayland.registry.bind(cls.keyboard_interface, *Wayland.interfaces[cls.keyboard_interface.name.decode()]).create_virtual_keyboard(seat)
-                seat.get_keyboard().dispatcher(cls.keyboard_dispatcher)
+            if not getattr(cls, "input_method", None):
+                manager = Wayland.bind(cls.input_interface)
+                if manager:
+                    cls.input_method = manager.get_input_method(seat)
+                    cls.input_method.dispatcher(cls.dispatcher)
+                    manager.destroy()
+            if not getattr(cls, "text_input", None):
+                manager = Wayland.bind(cls.text_interface)
+                if manager:
+                    cls.text_input = manager.get_text_input(seat)
+                    cls.text_input.enable()
+                    cls.text_input.dispatcher(cls.dispatcher)
+                    manager.destroy()
+            if not getattr(cls, "virtual_keyboard", None):
+                manager = Wayland.bind(cls.keyboard_interface)
+                if manager:
+                    cls.virtual_keyboard = manager.create_virtual_keyboard(seat)
+                    seat.get_keyboard().dispatcher(cls.keyboard_dispatcher)
         else:
             for i in ("virtual_keyboard", "text_input", "input_method"):
-                if hasattr(cls, i):
-                    getattr(cls, i).destroy()
+                v = getattr(cls, i, None)
+                if v:
+                    v.destroy()
                     delattr(cls, i)
 
     @classmethod
     def get_codes(cls):
-        if not hasattr(cls, "codes"):
+        if not getattr(cls, "codes", None):
             super().get_codes()
             cls.codes = dict((i.split("KEY_", 1)[-1], v) for i, v in cls.codes.items() if i.startswith("KEY_"))
 
@@ -1809,7 +1830,6 @@ class Keyboard(EventCodes, LayerShell):
     def move_y(self, amount): self.do_move_stuff("y", amount)
 
     def do(self):
-        if not hasattr(self, "virtual_keyboard"): return
         if self.get_mapped(): self.close()
         else: self.present()
 
@@ -1855,7 +1875,7 @@ class Keyboard(EventCodes, LayerShell):
             return
         key = Keyboard.codes.get(n, None)
         if key == None: return print("Keyboard:", ok, "not in codes")
-        if not hasattr(Keyboard, "virtual_keyboard"): return
+        if not getattr(Keyboard, "virtual_keyboard", None): return
         for n in range(2):
             if n == 0 and hold or n == 1 and release:
                 Keyboard.virtual_keyboard.key(0, key, int(hold if n == 0 else not release))
@@ -2255,12 +2275,15 @@ class Clipboard(Gtk.Overlay):
         self.connect("map", ClipboardData.items_changed)
         Window.controller_init(self)
         self.connect("notify::pause", self.__class__.pause_changed)
+        App.default.set_accels_for_action("win.search", ["<primary>f"])
 
     def setup_header(self, header):
         search = Gtk.SearchEntry(placeholder_text="Search")
         self.bind_property("search", search, "text", SYNC_BIND)
         toolbar = header.get_ancestor(Adw.ToolbarView)
         search_bar = Gtk.SearchBar(child=search, key_capture_widget=self)
+        if header.get_root() and not header.get_root().lookup_action("search"): header.get_root().add_action(Gio.SimpleAction.new_stateful("search", None, get_variant(False)))
+        if header.get_root() and header.get_root().lookup_action("search"): header.get_root().lookup_action("search").bind_property("state", search_bar, "search-mode-enabled", SYNC_BIND, unpack_bind, variant_bind)
         toolbar.add_top_bar(search_bar)
         for i in (Button(callback=ClipboardData.remove_all, tooltip_text="Clear All", icon_name="edit-clear-all-symbolic", css_classes=("flat", "circular", "destructive-action",)),): header.pack_end(i)
         for i in (Button(t=Gtk.ToggleButton, icon_name="edit-find", tooltip_text="Search", bindings=((None, "active", search_bar, "search-mode-enabled", SYNC_BIND),)), Button(t=Gtk.ToggleButton, css_classes=("flat",), tooltip_text="Pause", icon_name="media-playback-pause", bindings=[(self, "pause", None, "active", SYNC_BIND)])): header.pack_start(i)
@@ -2278,19 +2301,20 @@ class Clipboard(Gtk.Overlay):
         if clipboard_backend:
             prefix = clipboard_backend.split("_", 1)[0]
             version = Wayland.interfaces[clipboard_backend][1]
-            if not hasattr(self.__class__, "data_control_manager_interface"):
+            if not getattr(self.__class__, "data_control_manager_interface", None):
                 WlInterface(f"{prefix}_data_control_source_v1", version=version, requests=[("offer", "s"), ("destroy", "")], events=[("send", "sh"), ("cancelled", "")])
                 WlInterface(f"{prefix}_data_control_offer_v1", version=version, requests=[("receive", "sh"), ("destroy", "")], events=[("offer", "s")])
                 WlInterface(f"{prefix}_data_control_device_v1", version=version, requests=[("set_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1")), ("destroy", ""), ("set_primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_source_v1"))], events=[("data_offer", "n", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1")), ("finished", ""), ("primary_selection", "?o", WlInterface.types(f"{prefix}_data_control_offer_v1"))])
                 self.__class__.data_control_manager_interface = WlInterface(f"{prefix}_data_control_manager_v1", version=version, requests=[("create_data_source", "n", WlInterface.types(f"{prefix}_data_control_source_v1")), ("get_data_device", "no", WlInterface.types(f"{prefix}_data_control_device_v1", "seat")), ("destroy", "")])
-            if not hasattr(self, "data_control_manager"):
-                self.data_control_manager = Wayland.registry.bind(self.__class__.data_control_manager_interface, *Wayland.interfaces[clipboard_backend])
-                self.data_control_device = self.data_control_manager.get_data_device(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
-                self.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
-                self.data_control_device.set_selection(None)
-                self.data_control_device.set_primary_selection(None)
-        elif hasattr(self, "data_control_manager"):
-            if hasattr(self, "data_control_device"):
+            if not getattr(self, "data_control_manager", None):
+                self.data_control_manager = Wayland.bind(self.__class__.data_control_manager_interface)
+                if self.data_control_manager:
+                    self.data_control_device = self.data_control_manager.get_data_device(WlProxy.get(WlInterface["seat"], gtk_get_pointer(Gdk.Display.get_default().get_default_seat(), "gdk_wayland_seat_get_wl_seat")))
+                    self.data_control_device.dispatcher(self.__class__.data_control_device_dispatcher)
+                    self.data_control_device.set_selection(None)
+                    self.data_control_device.set_primary_selection(None)
+        elif getattr(self, "data_control_manager", None):
+            if getattr(self, "data_control_device", None):
                 self.data_control_device.destroy()
                 del self.data_control_device
             self.data_control_manager.destroy()
@@ -2299,7 +2323,7 @@ class Clipboard(Gtk.Overlay):
 
     @staticmethod
     def on_drop_target_drop(e, v, x, y):
-        self = e.get_widget().get_root()
+        self = e.get_widget()
         w = self.pick(x, y, Gtk.PickFlags.DEFAULT)
         if isinstance(v, Gio.File):
             v = v.get_uri()
@@ -2313,7 +2337,7 @@ class Clipboard(Gtk.Overlay):
 
     @staticmethod
     def on_drag_source_prepare(e, x, y):
-        self = e.get_widget().get_root()
+        self = e.get_widget()
         e.v, c, w = [], None, self.pick(x, y, Gtk.PickFlags.DEFAULT)
         ow = w
         o = w.get_ancestor(ClipboardItem) if w else None
@@ -2354,7 +2378,7 @@ class Clipboard(Gtk.Overlay):
 
     @staticmethod
     def on_drag_source_drag_begin(e, d):
-        self = e.get_widget().get_root()
+        self = e.get_widget()
         for i in e.v:
             if isinstance(i, list) and all(isinstance(it, Gtk.Image) for it in i):
                 box = Gtk.FlowBox(halign=Gtk.Align.START, valign=Gtk.Align.START, selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=200)
@@ -2377,7 +2401,7 @@ class Clipboard(Gtk.Overlay):
 
     @staticmethod
     def on_click(e, *args):
-        self = e.get_widget().get_root()
+        self = e.get_widget()
         bn = e.get_current_button()
         if isinstance(e, Gtk.GestureClick):
             n, x, y, signal = args
@@ -2401,14 +2425,7 @@ class Clipboard(Gtk.Overlay):
                     if Gdk.ModifierType.SHIFT_MASK in e.get_current_event_state(): Task.invoke(Toast, "Copied HEX", timeout=2)
             elif bn == 1:
                 if signal != "released": return
-                if i != self.masonry.children[0]: Task.invoke(i.data.set)
-
-    @staticmethod
-    def on_key_pressed(e, v, c, s):
-        self = e.get_widget().get_root()
-        if v == Gdk.KEY_Escape:
-            if self.lookup_action("search").get_state().unpack(): self.lookup_action("search").set_state(get_variant(False))
-            else: self.set_visible(False)
+                if i != w.get_ancestor(Masonry).children[0]: Task.invoke(i.data.set)
 
     @staticmethod
     def set(content):
@@ -2446,7 +2463,7 @@ class Clipboard(Gtk.Overlay):
     def do_read(offer):
         mimetypes = getattr(offer, "mimetypes", set())
         original = mimetypes.copy()
-        if hasattr(offer, "mimetypes"): del offer.mimetypes
+        if getattr(offer, "mimetypes", None): del offer.mimetypes
         if "image/png" in mimetypes:
             mimetypes = ["image/png"]
         for i in ("application/vnd.portal.filetransfer", "application/vnd.portal.files"):
@@ -2488,7 +2505,7 @@ class Clipboard(Gtk.Overlay):
             try: write(fd, getattr(proxy, "mimetypes", {}).get(mime, b""))
             finally: close(fd)
         if event == "cancelled":
-            if hasattr(proxy, "mimetypes"): del proxy.mimetypes
+            if getattr(proxy, "mimetypes", None): del proxy.mimetypes
             Task.invoke(proxy.destroy)
 
     @staticmethod
@@ -2647,7 +2664,7 @@ class DesktopApp(ListObject):
                             command[n] = command[n].replace(f"{item}%{ite}{item}", "").strip()
         command = [i for i in command if i]
         if command:
-            if hasattr(Niri, "connection"): Niri.request("Action", { "Spawn": { "command": command } })
+            if getattr(Niri, "connection", None): Niri.request("Action", { "Spawn": { "command": command } })
             else: Spawner(command, detach=True)
 
     def do_display_icon(self):
@@ -2857,7 +2874,7 @@ class Apps(LayerShell):
     def __init__(self):
         global Apps
         Apps = self
-        super().__init__(layer=("OVERLAY" if hasattr(Wayfire, "connection") else "TOP"), target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
+        super().__init__(layer=("OVERLAY" if getattr(Wayfire, "connection", None) else "TOP"), target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
@@ -3074,7 +3091,7 @@ class PortalFileDialog(Gtk.FileDialog):
         Request.export(self.handle, f)
         self.multiple = options.get("multiple", False)
         self.opt = options
-        if hasattr(self, "extra_menu") and options.get("choices", False):
+        if getattr(self, "extra_menu", None) and options.get("choices", False):
             self.extra_menu = m = Menu()
             c = []
             for i in options.get("choices", []):
@@ -3166,7 +3183,7 @@ class PortalFileDialog(Gtk.FileDialog):
     def end(self):
         if self.invocation: self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {})))
         if self.handle: Request.remove(self.handle)
-        if not any(i != self and isinstance(i, Gtk.FileDialog) for i in Gtk.Window.list_toplevels()) and hasattr(Gtk.FileDialog, "data_uninit"): Gtk.FileDialog.data_uninit()
+        if not any(i != self and isinstance(i, Gtk.FileDialog) for i in Gtk.Window.list_toplevels()) and getattr(Gtk.FileDialog, "data_uninit", None): Gtk.FileDialog.data_uninit()
 
 class Niri:
     seen_sessions = []
@@ -3248,11 +3265,10 @@ class ImageCopy:
     def __init__(self):
         n = "zwlr_screencopy_manager_v1"
         f = WlInterface(n.replace("manager", "frame"), version=3, requests=[("copy", "o", WlInterface.types("buffer")), ("destroy", ""), ("copy_with_damage", "o", WlInterface.types("buffer"))], events=[("buffer", "uuuu"), ("flags", "u"), ("ready", "uuu"), ("failed", ""), ("damage", "uuuu"), ("linux_dmabuf", "uuu"), ("buffer_done", "")])
-        m = WlInterface(n, version=3, requests=[("capture_output", "nio", WlInterface.types(f.name.decode(), None, "output")), ("capture_output_region", "nioiiii", WlInterface.types(f.name.decode(), None, "output", None, None, None, None)), ("destroy", "")])
 
-        if Wayland.interfaces.get(m.name.decode(), (0, 0))[1] == m.version:
-            ImageCopy.manager = Wayland.registry.bind(m, *Wayland.interfaces[m.name.decode()])
-            ImageCopy.shm = Wayland.registry.bind(WlInterface["shm"], *Wayland.interfaces["wl_shm"])
+        ImageCopy.manager = Wayland.bind(WlInterface(n, version=3, requests=[("capture_output", "nio", WlInterface.types(f.name.decode(), None, "output")), ("capture_output_region", "nioiiii", WlInterface.types(f.name.decode(), None, "output", None, None, None, None)), ("destroy", "")]))
+        if ImageCopy.manager:
+            ImageCopy.shm = Wayland.bind(WlInterface["shm"])
 
         n = "zwp_linux_dmabuf_v1"
         version = 4 if Wayland.interfaces.get(n, (0, 0))[1] == 4 else 6
@@ -3260,27 +3276,20 @@ class ImageCopy:
         if version == 6: req.append(("set_sampling_device", "a"))
         p = WlInterface.types(WlInterface(n.replace("dmabuf", "buffer_params"), requests=req, events=[("created", "n", WlInterface.types("buffer")), ("failed", "")], version=version).name.decode())
         f = WlInterface(n.replace("v1", "feedback_v1"), requests=[("destroy", "")], events=[("done", ""), ("format_table", "hu"), ("main_device", "a"), ("tranche_done", ""), ("tranche_target_device", "a"), ("tranche_formats", "a"), ("tranche_flags", "u")], version=version)
-        m = WlInterface(n, requests=[("destroy", ""), ("create_params", "n", p), ("get_default_feedback", "n", WlInterface.types(f)), ("get_surface_feedback", "no", WlInterface.types(f, "surface"))], events=[("format", "u"), ("modifier", "uuu")], version=version)
-        if gbm and Wayland.interfaces.get(m.name.decode(), (0, 0))[1] == m.version:
-            ImageCopy.dmabuf = Wayland.registry.bind(m, *Wayland.interfaces[m.name.decode()])
+        if gbm:
+            ImageCopy.dmabuf = Wayland.bind(WlInterface(n, requests=[("destroy", ""), ("create_params", "n", p), ("get_default_feedback", "n", WlInterface.types(f)), ("get_surface_feedback", "no", WlInterface.types(f, "surface"))], events=[("format", "u"), ("modifier", "uuu")], version=version))
         n = "ext_foreign_toplevel_list_v1"
         handle = WlInterface(n.replace("list", "handle"), requests=[("destroy", "")], events=[("closed", ""), ("done", ""), ("title", "s"), ("app_id", "s"), ("identifier", "s")])
         ImageCopy.toplevel_list = WlInterface(n, requests=[("stop", ""), ("destroy", "")], events=[("toplevel", "n", WlInterface.types(n.replace("list", "handle"))), ("finished", "")])
         capture = n = "ext_image_capture_source_v1"
         WlInterface(n, requests=[("destroy", "")])
-        b = WlInterface(n.replace("image", "output_image").replace("v1", "manager_v1"), requests=[("create_source", "no", WlInterface.types(n, "output")), ("destroy", "")])
-        a = WlInterface(n.replace("image", "foreign_toplevel_image").replace("v1", "manager_v1"), requests=[("create_source", "no", WlInterface.types(n, handle)), ("destroy", "")])
+        ImageCopy.output_capture = Wayland.bind(WlInterface(n.replace("image", "output_image").replace("v1", "manager_v1"), requests=[("create_source", "no", WlInterface.types(n, "output")), ("destroy", "")]))
+        ImageCopy.toplevel_capture = Wayland.bind(WlInterface(n.replace("image", "foreign_toplevel_image").replace("v1", "manager_v1"), requests=[("create_source", "no", WlInterface.types(n, handle)), ("destroy", "")]))
         n = "ext_image_copy_capture_manager_v1"
         f = WlInterface(n.replace("manager", "frame"), requests=[("destroy", ""), ("attach_buffer", "o", WlInterface.types("buffer")), ("damage_buffer", "iiii"), ("capture", "")], events=[("transform", "u"), ("damage", "iiii"), ("presentation_time", "uuu"), ("ready", ""), ("failed", "u")])
         WlInterface(n.replace("manager", "session"), requests=[("create_frame", "n", WlInterface.types(f)), ("destroy", "")], events=[("buffer_size", "uu"), ("shm_format", "u"), ("dmabuf_device", "a"), ("dmabuf_format", "ua"), ("done", ""), ("stopped", "")])
         WlInterface(n.replace("manager", "cursor_session"), requests=[("destroy", ""), ("get_capture_session", "n", WlInterface.types(n.replace("manager", "session")))], events=[("enter", ""), ("leave", ""), ("position", "ii"), ("hotspot", "ii")])
-        c = WlInterface(n, requests=[("create_session", "nou", WlInterface.types(n.replace("manager", "session"), capture)), ("create_pointer_cursor_session", "noo", WlInterface.types(n.replace("manager", "cursor_session"), capture, "pointer")), ("destroy", "")])
-        if Wayland.interfaces.get(a.name.decode(), (0, 0))[1] == a.version:
-            ImageCopy.toplevel_capture = Wayland.registry.bind(a, *Wayland.interfaces[a.name.decode()])
-        if Wayland.interfaces.get(b.name.decode(), (0, 0))[1] == b.version:
-            ImageCopy.output_capture = Wayland.registry.bind(b, *Wayland.interfaces[b.name.decode()])
-        if Wayland.interfaces.get(c.name.decode(), (0, 0))[1] == c.version:
-            ImageCopy.capture_manager = Wayland.registry.bind(c, *Wayland.interfaces[c.name.decode()])
+        ImageCopy.capture_manager = Wayland.bind(WlInterface(n, requests=[("create_session", "nou", WlInterface.types(n.replace("manager", "session"), capture)), ("create_pointer_cursor_session", "noo", WlInterface.types(n.replace("manager", "cursor_session"), capture, "pointer")), ("destroy", "")]))
 
     @staticmethod
     def get_crop(W=0, H=0, w=0, h=0, x=-1, y=-1):
@@ -3306,23 +3315,23 @@ class ImageCopy:
             else:
                 if isinstance(source, Gdk.Monitor) and getattr(ImageCopy, "output_capture", False):
                     s = ImageCopy.output_capture.create_source(gtk_get_pointer(source, "gdk_wayland_monitor_get_wl_output"))
-                elif hasattr(source, "identifier") and getattr(ImageCopy, "toplevel_capture", False):
+                elif getattr(source, "identifier", None) and getattr(ImageCopy, "toplevel_capture", False):
                     s = ImageCopy.toplevel_capture.create_source(source)
                 else: return frame
                 session = {"Source": source, "Session": ImageCopy.capture_manager.create_session(s, int(cursor)), "Show Cursor": cursor, "Users": 1}
                 s.destroy()
                 ImageCopy.sessions.append(session)
                 session["Session"].dispatcher(ImageCopy.session_dispatcher)
-            if not hasattr(session["Session"], "buffer"):
+            if not getattr(session["Session"], "buffer", None):
                 Gdk.Display.get_default().sync()
-                if not hasattr(session["Session"], "format"):
+                if not getattr(session["Session"], "format", None):
                     session["Session"].destroy()
                     return frame
-                if getattr(ImageCopy, "dmabuf", False) and gbm and hasattr(session["Session"], "dmabuf_device"):
+                if getattr(ImageCopy, "dmabuf", False) and gbm and getattr(session["Session"], "dmabuf_device", None):
                     ImageCopy.device(device=session["Session"].dmabuf_device)
                     if GBM_DEVICE:
                         session["Session"].buffer = ImageCopy.create_dmabuf(format=session["Session"].format, height=session["Session"].height, width=session["Session"].width)
-                if not hasattr(session["Session"], "buffer"):
+                if not getattr(session["Session"], "buffer", None):
                     session["Session"].buffer = ImageCopy.create_shm_buffer(format=session["Session"].format, height=session["Session"].height, width=session["Session"].width, stride=session["Session"].width * 4)
             frame = session["Session"].create_frame()
             frame.dispatcher(ImageCopy.frame_dispatcher)
@@ -3397,10 +3406,10 @@ class ImageCopy:
             proxy.format = args[0]
         if event == "dmabuf_device" and args:
             if getattr(ImageCopy, "dmabuf", False) and gbm:
-                if hasattr(proxy, "format"): del proxy.format
+                if getattr(proxy, "format", None): del proxy.format
                 proxy.dmabuf_device = args[0]
         if event == "dmabuf_format" and args:
-            if hasattr(proxy, "dmabuf_device") and not hasattr(proxy, "format"):
+            if getattr(proxy, "dmabuf_device", None) and not getattr(proxy, "format", None):
                 proxy.format = args[0]
                 proxy.modifier = args[-1]
         if event == "stopped":
@@ -3428,8 +3437,7 @@ class ImageCopy:
             if all(hasattr(proxy, i) for i in ("screencast", "title", "identifier")):
                 proxy.screencast.videos[unique_name(proxy.title, proxy.screencast.videos)] = proxy
         if event in ("closed", "done"):
-            if hasattr(proxy, "screencast"):
-                del proxy.screencast
+            if getattr(proxy, "screencast", None): del proxy.screencast
 
     @staticmethod
     def frame_dispatcher(proxy, event, args):
@@ -3662,7 +3670,7 @@ class Screenshot:
             Notification(app=INFO["ID"], title="Screenshot", description=f"{file}\ncopied to clipboard" if file else "Copied to clipboard", display=texture)
             if file:
                 file = Gio.File.new_for_path(file)
-                if hasattr(Clipboard, "data_control_device"): Clipboard.set({"text/uri-list": file.get_uri().encode()})
+                if getattr(Clipboard, "data_control_device", None): Clipboard.set({"text/uri-list": file.get_uri().encode()})
                 else:
                     Gdk.Display.get_default().get_clipboard().set(Gdk.FileList.new_from_list([file]))
                     Gdk.Display.get_default().flush()
@@ -4371,7 +4379,7 @@ class Controllers(Gtk.Overlay):
     def pause_changed(self, p):
         DataSetting["Controllers Pause"] = self.pause
         if self.pause:
-            if hasattr(self, "monitor"):
+            if getattr(self, "monitor", None):
                 self.monitor.cancel()
                 del self.monitor
             for i in [i for i in Controller.list]: i.remove()
@@ -4385,7 +4393,7 @@ class Controllers(Gtk.Overlay):
             except: pass
             for i in list_dir("/dev"):
                 if i.startswith("hidraw"): Task.invoke(self.__class__.try_hidraw, f"/dev/{i}")
-            if not hasattr(self, "monitor"):
+            if not getattr(self, "monitor", None):
                 self.monitor = Gio.File.new_for_path("/dev").monitor_directory(Gio.FileMonitorFlags.NONE)
                 self.monitor.connect("changed", self.__class__.dev_changed)
 
@@ -4827,7 +4835,7 @@ class Settings(Window):
         if name == "user-avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             else: self.avatar.set_custom_image(None)
-        if namespace == self.APPEARANCE and hasattr(Niri, "connection"): Niri.request("Action", { "DoScreenTransition": {} })
+        if namespace == self.APPEARANCE and getattr(Niri, "connection", None): Niri.request("Action", { "DoScreenTransition": {} })
         if namespace: App.default.get_dbus_connection().emit_signal(None, PORTAL_PATH, f"{PT_ID}.Settings", "SettingChanged", GLib.Variant("(ssv)", (namespace, name, value)))
 
 class Authorize(EntryPrompt):
@@ -4844,7 +4852,7 @@ class Authorize(EntryPrompt):
     @classmethod
     def sync(cls):
         AU_ID = "org.freedesktop.PolicyKit1"
-        if not hasattr(cls, "dbus") and SYSTEM:
+        if not getattr(cls, "dbus", None) and SYSTEM:
             AUTHENTICATION_DBUS = {
                 f"{AU_ID}.AuthenticationAgent": {
                     "methods": {
@@ -4854,7 +4862,7 @@ class Authorize(EntryPrompt):
             try:
                 cls.dbus = DBUS(AUTHENTICATION_DBUS, None, DBUS.path(tuple(AUTHENTICATION_DBUS.keys())[0]), Authorize.handle_dbus, connection=SYSTEM)
             except Exception as e: print("Polkit:", e)
-        if hasattr(cls, "dbus"):
+        if getattr(cls, "dbus", None):
             proxy = Gio.DBusProxy.new_sync(cls.dbus.connection, Gio.DBusProxyFlags.NONE, None, AU_ID, DBUS.path(AU_ID) + "/Authority", f"{AU_ID}.Authority", None)
             if Settings.polkit_agent: proxy.call_sync("RegisterAuthenticationAgent", GLib.Variant("((sa{sv})ss)", (("unix-session", {"session-id": GLib.Variant("s", GLib.getenv("XDG_SESSION_ID"))}), GLib.get_language_names()[0], cls.dbus.path)), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, GLib.MAXINT, None)
             else:
@@ -4927,20 +4935,21 @@ class ScreenCast(CancellablePrompt):
         if not self.invocation:
             self.videos["None"] = False
         toplevels = getattr(ImageCopy, "toplevel_capture", False)
-        if hasattr(ImageCopy, "manager"):
+        if getattr(ImageCopy, "manager", None):
             for i in Gdk.Display.get_default().get_monitors():
                 self.videos[i.get_connector()] = i
             self.videos["Select Area"] = "Select Area"
-        if self.invocation and p and hasattr(self.__class__, "iface") and hasattr(Niri, "connection"):
+        if self.invocation and p and getattr(self.__class__, "iface", None) and getattr(Niri, "connection", None):
             self.session = self.__class__.niri_sessions[p[1]]
             self.videos["niri Dynamic Cast Target"] = 1
             toplevels = True
         if toplevels and ImageCopy.toplevel_list.name.decode() in Wayland.interfaces:
-            o = Wayland.registry.bind(ImageCopy.toplevel_list, *Wayland.interfaces[ImageCopy.toplevel_list.name.decode()])
-            o.screencast = self
-            o.dispatcher(ImageCopy.toplevel_list_dispatcher)
-            Gdk.Display.get_default().sync()
-            o.stop()
+            o = Wayland.bind(ImageCopy.toplevel_list)
+            if o:
+                o.screencast = self
+                o.dispatcher(ImageCopy.toplevel_list_dispatcher)
+                Gdk.Display.get_default().sync()
+                o.stop()
         if not self.videos:
             self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {}))) if self.invocation else None
             return
@@ -4993,7 +5002,7 @@ class ScreenCast(CancellablePrompt):
             bus.add_signal_watch()
             bus.connect("message", ScreenCast.do_finish, pipeline)
             pipeline.send_event(Gst.Event.new_eos())
-        if hasattr(d, "pid"): Spawner(f"pkill -SIGINT -p {d.pid}")
+        if getattr(d, "pid", None): Spawner(f"pkill -SIGINT -p {d.pid}")
 
     @staticmethod
     def do_finish(bus, message, pipeline):
@@ -5045,7 +5054,7 @@ class ScreenCast(CancellablePrompt):
                 pipeline.set_state(Gst.State.PLAYING)
             else: pipeline.set_state(Gst.State.PLAYING)
             p.present()
-        elif not isinstance(vs, Gdk.Monitor) and not result and self.session and hasattr(Niri, "connection") and SESSION:
+        elif not isinstance(vs, Gdk.Monitor) and not result and self.session and getattr(Niri, "connection", None) and SESSION:
             b = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, self.__class__.iface, self.session, self.__class__.iface + ".Session", None)
             SESSION.signal_subscribe(None, self.__class__.iface + ".Stream", "PipeWireStreamAdded", b.call_sync("RecordWindow", GLib.Variant("(a{sv})", ({"window-id": GLib.Variant("t", int(vs.identifier)), "cursor-mode": GLib.Variant("u", int(self.show_cursor))}, )), Gio.DBusCallFlags.NONE, 5000, None)[0], None, Gio.DBusSignalFlags.NONE, self.__class__.stream_added, self)
             b.call_sync("Start", None, Gio.DBusCallFlags.NONE, 5000, None)
@@ -6228,8 +6237,8 @@ class Portal:
         if m == "CreateSession":
             session, response, results, cancel = p[1], 1, {}, None
             if i.endswith("ScreenCast"):
-                response = 0 if hasattr(ImageCopy, "manager") else 1
-                if hasattr(Niri, "connection") and SESSION and hasattr(ScreenCast, "iface"):
+                response = 0 if getattr(ImageCopy, "manager", None) else 1
+                if getattr(Niri, "connection", None) and SESSION and getattr(ScreenCast, "iface", None):
                     try:
                         r = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, ScreenCast.iface, DBUS.path(ScreenCast.iface), ScreenCast.iface, None).call_sync("CreateSession", GLib.Variant("(a{sv})", ({},)), Gio.DBusCallFlags.NONE, 5000, None)[0]
                         ScreenCast.niri_sessions[p[1]] = r
@@ -6247,7 +6256,7 @@ class Portal:
                     cancel = f
             if response == 0: Session.export(session, cancel)
             return inv.return_value(GLib.Variant("(ua{sv})", (response, results)))
-        if m == "SelectSources": return inv.return_value(GLib.Variant("(ua{sv})", (0 if hasattr(ImageCopy, "manager") or hasattr(ScreenCast, "iface") else 1, {})))
+        if m == "SelectSources": return inv.return_value(GLib.Variant("(ua{sv})", (0 if getattr(ImageCopy, "manager", None) or getattr(ScreenCast, "iface", None) else 1, {})))
         if m == "Start": return ScreenCast(inv, p)
         if m == "Screenshot": return Screenshot.do(data=inv or False, interactive=p[-1].get("interactive", False), handle=p[0])
         if m == "PickColor": return Palette.do(data=inv or False, handle=p[0])
