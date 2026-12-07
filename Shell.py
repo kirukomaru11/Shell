@@ -4582,6 +4582,7 @@ class Settings(Window):
                         if i == "accent_color":
                             self.accent_color = RGBA(s=DataSetting[title] or "#3584e4")
                             self.bind_property(i, Gtk.Settings.get_default(), "gtk-accent-color", DEFAULT_BIND)
+                            self.bind_property(i, CSS(priority=Gtk.STYLE_PROVIDER_PRIORITY_USER), "css", DEFAULT_BIND, self.__class__.accent_bind)
                         r = ColorRow()
                         self.bind_property(i, r, "rgba", SYNC_BIND)
                     elif t == "AdwColorScheme" and i == "color_scheme":
@@ -4641,6 +4642,11 @@ class Settings(Window):
                 g.add(Button(t=Adw.ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
+
+    @staticmethod
+    def accent_bind(b, v):
+        v = v.to_string()
+        return f":root {{ --accent-color-bg: {v}; --accent-color-fg: {v}; --accent-color: {v}; --accent-blue: {v}; }}"
 
     def popout_button(self, content, header):
         toolbar = header.get_ancestor(Adw.ToolbarView)
@@ -4831,12 +4837,12 @@ class Settings(Window):
         if name == "high_contrast":
             adw.adw_settings_start_override(adw_settings)
             adw.adw_settings_override_high_contrast(adw_settings, bool(v))
-        if name.startswith("disable-"): App.default.get_dbus_connection().emit_signal(None, PORTAL_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (f"{PT_ID}.Lockdown", {name: value}, tuple())))
+        if name.startswith("disable-"): Portal.dbus.connection.emit_signal(None, PORTAL_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (f"{PT_ID}.Lockdown", {name: value}, tuple())))
         if name == "user-avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             else: self.avatar.set_custom_image(None)
         if namespace == self.APPEARANCE and getattr(Niri, "connection", None): Niri.request("Action", { "DoScreenTransition": {} })
-        if namespace: App.default.get_dbus_connection().emit_signal(None, PORTAL_PATH, f"{PT_ID}.Settings", "SettingChanged", GLib.Variant("(ssv)", (namespace, name, value)))
+        if namespace: Portal.dbus.connection.emit_signal(None, PORTAL_PATH, f"{PT_ID}.Settings", "SettingChanged", GLib.Variant("(ssv)", (namespace, get_name, value)))
 
 class Authorize(EntryPrompt):
     cookie = GObject.Property(type=str)
@@ -6311,12 +6317,18 @@ class Portal:
                     if v != None:
                         d.setdefault(v[0], {})
                         d[v[0]][v[1]] = v[2]
+            d[Settings.APPEARANCE]["button-placement"] = Portal.handle_dbus(m="Read", p=["", "button-placement"])
             return inv.return_value(GLib.Variant("(a{sa{sv}})", (d,)))
         if m == "Read":
             if p[1] in ("cursor-theme", "gtk-cursor-theme-name"):
                 v = get_variant(GLib.getenv("XCURSOR_THEME"))
             elif p[1] in ("cursor-size", "gtk-cursor-theme-size"):
                 v = get_variant(GLib.getenv("XCURSOR_SIZE"))
+            elif p[1] == "button-placement":
+                v = tuple(i.split(",") for i in (Settings.button_layout or "").split(":"))
+                if len(v) == 1:
+                    v = ([], v[0])
+                v = GLib.Variant("(asas)", v)
             else:
                 v = Settings.do_changed(Settings, p[1], True)
                 if v == None:
@@ -6324,6 +6336,7 @@ class Portal:
                     v = get_variant("")
                 else:
                     v = v[2]
+            print(p[1], v)
             if inv: return inv.return_value(GLib.Variant("(v)", (v,)))
             else: return v
         if m == "Get":
@@ -6376,6 +6389,10 @@ COLOR = Regex(VALUE)
 HAS_COLOR = Regex(rf"^(?:{VALUE}|\[\s*['\"]{VALUE}['\"](?:\s*,\s*['\"]{VALUE}['\"])*\s*\]|\s*{VALUE}(?:\s*,\s*{VALUE})*\s*)$")
 
 APP_CSS = """
+.suggested-action,
+switch:checked,
+scale highlight { background: var(--accent-color); }
+
 background { color: var(--window-fg-color); }
 background .clock { font-size: 20px; margin: 16px; }
 
