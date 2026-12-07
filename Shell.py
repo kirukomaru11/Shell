@@ -522,8 +522,8 @@ class Wayland:
             cls.interfaces[interface] = (name, version)
 
     @classmethod
-    def bind(cls, interface):
-        if cls.interfaces.get(interface.name.decode(), (-1, -1))[1] == interface.version: return cls.registry.bind(interface, *cls.interfaces[interface.name.decode()])
+    def bind(cls, interface, force=False):
+        if cls.interfaces.get(interface.name.decode(), (-1, -1))[1] >= interface.version or (interface.version >= cls.interfaces.get(interface.name.decode(), (-1, -1))[1] and force): return cls.registry.bind(interface, *cls.interfaces[interface.name.decode()])
 
 class LayerShell(Window):
     def __init__(self, layer="BACKGROUND", keyboard_mode="NONE", exclusive_zone=-1, anchor=(True, True, True, True), target=False, margin=(0, 0, 0, 0), css_name=None):
@@ -3268,7 +3268,7 @@ class ImageCopy:
 
         ImageCopy.manager = Wayland.bind(WlInterface(n, version=3, requests=[("capture_output", "nio", WlInterface.types(f.name.decode(), None, "output")), ("capture_output_region", "nioiiii", WlInterface.types(f.name.decode(), None, "output", None, None, None, None)), ("destroy", "")]))
         if ImageCopy.manager:
-            ImageCopy.shm = Wayland.bind(WlInterface["shm"])
+            ImageCopy.shm = Wayland.bind(WlInterface["shm"], force=True)
 
         n = "zwp_linux_dmabuf_v1"
         version = 4 if Wayland.interfaces.get(n, (0, 0))[1] == 4 else 6
@@ -3277,7 +3277,7 @@ class ImageCopy:
         p = WlInterface.types(WlInterface(n.replace("dmabuf", "buffer_params"), requests=req, events=[("created", "n", WlInterface.types("buffer")), ("failed", "")], version=version).name.decode())
         f = WlInterface(n.replace("v1", "feedback_v1"), requests=[("destroy", "")], events=[("done", ""), ("format_table", "hu"), ("main_device", "a"), ("tranche_done", ""), ("tranche_target_device", "a"), ("tranche_formats", "a"), ("tranche_flags", "u")], version=version)
         if gbm:
-            ImageCopy.dmabuf = Wayland.bind(WlInterface(n, requests=[("destroy", ""), ("create_params", "n", p), ("get_default_feedback", "n", WlInterface.types(f)), ("get_surface_feedback", "no", WlInterface.types(f, "surface"))], events=[("format", "u"), ("modifier", "uuu")], version=version))
+            ImageCopy.dmabuf = Wayland.bind(WlInterface(n, requests=[("destroy", ""), ("create_params", "n", p), ("get_default_feedback", "n", WlInterface.types(f)), ("get_surface_feedback", "no", WlInterface.types(f, "surface"))], events=[("format", "u"), ("modifier", "uuu")], version=version), force=True)
         n = "ext_foreign_toplevel_list_v1"
         handle = WlInterface(n.replace("list", "handle"), requests=[("destroy", "")], events=[("closed", ""), ("done", ""), ("title", "s"), ("app_id", "s"), ("identifier", "s")])
         ImageCopy.toplevel_list = WlInterface(n, requests=[("stop", ""), ("destroy", "")], events=[("toplevel", "n", WlInterface.types(n.replace("list", "handle"))), ("finished", "")])
