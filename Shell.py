@@ -254,6 +254,10 @@ if FLATPAK_ID:
     HOST_HOME = Path(ROOT, HOST_ENV.get("HOME", Path("home", GLib.getenv("USER"))))
     HOST_DATA = Path(ROOT, HOST_ENV.get("XDG_DATA_HOME", Path(HOST_HOME, ".local", "share")))
     HOST_SYSTEM_DATA = [Path(ROOT, i) for i in HOST_ENV.get("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/").split(":") if i]
+    paths = set()
+    for i in HOST_ENV["PATH"].split(":"): paths.add(Path(ROOT, i))
+    for i in environ["PATH"].split(":"): paths.add(i)
+    environ["PATH"] = ":".join(paths)
 
 from importlib import util, import_module
 
@@ -2238,7 +2242,7 @@ class ClipboardItem(Gtk.Overlay):
         self.set_child(widget)
 
     @staticmethod
-    def launch_file(flowbox, child): launch(child.get_child().get_tooltip_text())
+    def launch_file(flowbox, child): AppChooser(uri=child.get_child().get_tooltip_text())
 
     @staticmethod
     def remove(b):
@@ -2729,9 +2733,16 @@ class AppChooser(Window):
         self.activation_token = options.get("activation_token", "")
         if inv: inv.return_value(GLib.Variant("(ua{sv})", (1, {})))
         self.uri = options.get("uri", "") or uri
-        self.content_type = options.get("content_type", False) or content_type or Gio.content_type_guess(self.uri)[0]
-        if is_online(self.uri):
-            self.content_type = "x-scheme-handler/https"
+        self.content_type = options.get("content_type", False) or content_type or ""
+        if not self.content_type and self.uri.startswith("file://"):
+            f = Gio.File.new_for_uri(self.uri)
+            if exists(f):
+                self.content_type = f.query_info("standard::content-type", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS).get_content_type()
+        if not self.content_type:
+            if is_online(self.uri):
+                self.content_type = "x-scheme-handler/" + self.uri.split("://", 1)[0]
+            else:
+                self.content_type = Gio.content_type_guess(self.uri)[0]
         sorter = Gtk.CustomSorter()
         sorter.set_sort_func(self.__class__.do_sort, getattr(LastUsed.list[self.content_type], "app", ""))
         filter = Gtk.FilterListModel(model=Gtk.SortListModel(model=DesktopApp.list, sorter=sorter))
@@ -2752,8 +2763,9 @@ class AppChooser(Window):
         self.set_content(Adw.ToolbarView(content=overlay))
         header = Adw.HeaderBar()
         header.pack_end(Button(action_name="win.show-all", bindings=[(self.lookup_action("show-all"), "state", None, "tooltip-text", None, self.__class__.tooltip_bind), (None, "tooltip-text", None, "icon-name", None, self.__class__.icon_bind)]))
+        header.set_tooltip_text(self.uri)
         self.get_content().add_top_bar(header)
-        self.set_properties(title=options.get("filename", "") or self.uri, default_width=360, default_height=400)
+        self.set_properties(title=options.get("filename", "") or (basename(uri_decode(self.uri)) if self.uri.startswith("file://") else self.uri ), default_width=360, default_height=400)
         self.present()
         self.connect("close-request", self.__class__.do_close)
 
@@ -6336,7 +6348,6 @@ class Portal:
                     v = get_variant("")
                 else:
                     v = v[2]
-            print(p[1], v)
             if inv: return inv.return_value(GLib.Variant("(v)", (v,)))
             else: return v
         if m == "Get":
