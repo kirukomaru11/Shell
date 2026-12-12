@@ -213,9 +213,7 @@ adw.adw_settings_get_default.restype = c_void_p
 adw_settings = adw.adw_settings_get_default()
 
 adw.adw_settings_start_override.argtypes = [c_void_p]
-for name in ("system_supports_color_schemes", "high_contrast", "color_scheme"):
-    getattr(adw, f"adw_settings_override_{name}").argtypes = [c_void_p, c_int]
-adw.adw_settings_override_color_scheme.argtypes = [c_void_p, c_int]
+adw.adw_settings_override_high_contrast.argtypes = [c_void_p, c_int]
 
 from io import FileIO
 from re import compile as Regex
