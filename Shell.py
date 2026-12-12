@@ -231,6 +231,7 @@ from sqlite3 import register_adapter
 from types import MethodType
 from colorsys import hls_to_rgb, rgb_to_hls
 from math import pi
+from shutil import which
 
 if layer_shell:
     try:
@@ -4524,13 +4525,7 @@ class Settings(Window):
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
-                l = [App.default.data_folder.get_path(), "/usr/bin", "/bin"]
-                if FLATPAK_ID: l.extend(["/run/host/root/bin", "/run/host/root/usr/bin"])
-                for i in l:
-                    f = Path(i, "gocryptfs")
-                    if exists(f):
-                        Vault.gocryptfs = f
-                        break
+                Vault.gocryptfs = which("gocryptfs")
                 p = Vaults()
                 self.popout_button(p, header)
             elif page == "Audio":
@@ -6029,13 +6024,7 @@ class PipewireManager(Adw.Bin):
         PipewireManager = self
         page = GroupsPage()
         super().__init__(child=page)
-        l = [App.default.data_folder.get_path(), "/usr/bin", "/bin"]
-        if FLATPAK_ID: l.extend(["/run/host/root/bin", "/run/host/root/usr/bin"])
-        for i in l:
-            f = Path(i, "wpctl")
-            if exists(f):
-                PipewireManager.wpctl = f
-                break
+        PipewireManager.wpctl = which("wpctl")
         self.add_css_class("audio")
         for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
             group = Adw.PreferencesGroup()
@@ -6056,7 +6045,6 @@ class PipewireManager(Adw.Bin):
         self.decoder = JSONDecoder()
         self.utf8_decoder = getincrementaldecoder("utf-8")()
         self.buffer = ""
-        from shutil import which
         if which("pw-dump"):
             self.process = Popen(["pw-dump", "-m", "--no-colors", "--raw"], stdout=PIPE, stderr=DEVNULL, bufsize=0)
             fd = self.process.stdout.fileno()
