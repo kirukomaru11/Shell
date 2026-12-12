@@ -2918,7 +2918,7 @@ class Apps(LayerShell):
         if cls.wm_connect: WM.disconnect(cls.wm_connect)
         if Settings.apps:
             cls.wm_connect = WM.connect("notify::is-overview", cls.overview_changed)
-            LastUsed.list = List(LastUsed, unique="mimetype", static=True, list=App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
+            LastUsed.list.replace(App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
             DesktopApp.update()
         else:
             cls.wm_connect = False
