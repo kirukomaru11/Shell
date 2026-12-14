@@ -742,12 +742,9 @@ class Background(LayerShell):
     @staticmethod
     def on_event_enter(e, x, y): Task.invoke(Wallpaper.remove_css_class, "overview")
 
-    def do_change_clock_format(d): Background.lookup_action("clock-format").set_state(get_variant(d.get_extra_child().get_text()))
+    def do_change_clock_format(d): Background.lookup_action("clock-format").set_state(get_variant(d.get_text()))
 
-    def change_clock_format(*_):
-        d = EntryPrompt(heading="Clock Format", callback=Background.do_change_clock_format)
-        d.present()
-        d.get_extra_child().set_text(Background.lookup_action("clock-format").get_state().unpack())
+    def change_clock_format(*_): EntryPrompt(default_text=Background.lookup_action("clock-format").get_state().unpack(), heading="Clock Format", callback=Background.do_change_clock_format).present()
 
     def on_click(e, *args):
         self = e.get_widget().get_root()
@@ -4017,7 +4014,7 @@ class Vault(ListObject):
     def prompt_unlock(p):
         vault = p.vault
         p.vault = None
-        Task(vault.do_unlock, p.get_extra_child().get_text()).start()
+        Task(vault.do_unlock, p.get_text()).start()
 
     def do_unlock(self, p=None):
         if not self.is_locked: return
@@ -4172,11 +4169,11 @@ class Vault(ListObject):
     def change_password(b):
         toolbar = b.get_ancestor(Adw.ToolbarView)
         if not hasattr(toolbar, "vault"): return
-        g = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_name="passwords")
+        g = Adw.PreferencesGroup()
         p = Prompt(callback=Vault.do_change_password, heading="Change Password", extra_child=g)
         p.add_css_class("vaults")
-        if not toolbar.vault.passfile: g.append(Gtk.PasswordEntry(placeholder_text="Master Key" if toolbar.vault.masterkey else "Password", show_peek_icon=True))
-        g.append(Gtk.PasswordEntry(placeholder_text="New Password", show_peek_icon=True))
+        if not toolbar.vault.passfile: g.add(PasswordRow(title="Master Key" if toolbar.vault.masterkey else "Password"))
+        g.add(PasswordRow(title="New Password"))
         p.vault = toolbar.vault
         p.present(b.get_root())
 
@@ -4243,8 +4240,8 @@ class Vault(ListObject):
 
     def get_unlocker(self):
         if self.passfile: return URIRow(title="Password File", multiple=False)
-        elif self.masterkey: return Gtk.PasswordEntry(placeholder_text="Master Key", show_peek_icon=True)
-        else: return Gtk.PasswordEntry(placeholder_text="Password", show_peek_icon=True)
+        elif self.masterkey: return PasswordRow(title="Master Key")
+        else: return PasswordRow(title="Password")
 
     @staticmethod
     def delete(b):
@@ -4889,14 +4886,14 @@ class Authorize(EntryPrompt):
                 self.finish()
                 return True
             elif "FAILURE" in text:
-                self.get_extra_child().set_text("")
-                self.get_extra_child().set_property("placeholder-text", "Try Again...")
+                self.set_text("")
+                self.get_child().set_title("Try Again...")
                 window = self.get_ancestor(Gtk.Window)
                 if window:
                     window.set_child(None)
                     window.close()
                 self.present()
-            else: spawner.write(self.get_extra_child().get_text().encode())
+            else: spawner.write(self.get_text().encode())
         Spawner(["/usr/lib/polkit-1/polkit-agent-helper-1", GLib.getenv("USER"), self.cookie], r)
 
     def finish(self):
@@ -6471,7 +6468,6 @@ keyboard .key#Esc label { transform: scale(1.25); }
 .controllers listview { background: none; border-spacing: 22px; padding: 0px 22px 22px 22px; }
 
 .vaults preferencesgroup .header > box { border-spacing: 4px; }
-.vaults passwords { border-spacing: 8px; }
 .vaults master-key { padding: 10px; }
 
 .settings .avatar-edit { margin: 10px; }
