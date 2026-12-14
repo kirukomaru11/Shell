@@ -2557,7 +2557,8 @@ class DesktopApp(ListObject):
         if path:
             data["id"] = basename(path)
             keyfile = GLib.KeyFile()
-            keyfile.load_from_file(path, GLib.KeyFileFlags.NONE)
+            try: keyfile.load_from_file(path, GLib.KeyFileFlags.NONE)
+            except: pass
             try:
                 v = keyfile.get_value("Desktop Entry", "Icon")
             except:
