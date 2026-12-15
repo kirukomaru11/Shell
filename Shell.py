@@ -2206,6 +2206,7 @@ class ClipboardItem(Gtk.Overlay):
             if not self.data.paintable: Task(self.data.do_paintable).start()
         elif "text/plain;charset=utf-8" in self.data.mimetypes:
             t = self.data.mimetypes["text/plain;charset=utf-8"].decode()
+            t = t[:500] + "..." if len(t) > 500 else t
             c = []
             if HAS_COLOR.search(t):
                 for i in COLOR.findall(t):
