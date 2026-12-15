@@ -4526,7 +4526,7 @@ class Settings(Window):
                 p = Vaults()
                 self.popout_button(p, header)
             elif page == "Audio":
-                p = PipewireManager()
+                p = PipeWireManager()
                 self.popout_button(p, header)
             elif page == "Controllers":
                 p = Controllers()
@@ -4967,7 +4967,7 @@ class ScreenCast(CancellablePrompt):
         box = self.get_extra_child()
         box.append(select)
         if audio_select:
-            s = Adw.ComboRow(title="Audio Source", model=PipewireNode.recordable_options)
+            s = Adw.ComboRow(title="Audio Source", model=PipeWireNode.recordable_options)
             s.bind_property("selected", self, "audio-selected", DEFAULT_BIND)
             box.append(s)
         r = Adw.SwitchRow(title="Show Cursor", active=True)
@@ -5045,7 +5045,7 @@ class ScreenCast(CancellablePrompt):
                     crop = ImageCopy.get_crop(W=g.width, H=g.height, w=w, h=h, x=x, y=y)
                     plaunch += f" appsrc emit-signals=false format=time do-timestamp=true is-live=true max-buffers=4 block=false name=Source !{crop} vapostproc ! vah264enc ! h264parse ! queue ! Mux."
             if self.audio_selected:
-                audio = PipewireNode.recordable.get_item(self.audio_selected - 1).props["object.serial"]
+                audio = PipeWireNode.recordable.get_item(self.audio_selected - 1).props["object.serial"]
                 plaunch += " pipewiresrc name=PipeWire do-timestamp=true provide-clock=false ! queue max-size-time=500000000 ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate-type=cbr bitrate=128000 frame-size=20 ! queue ! Mux."
             if not (audio or video): return
             p = Prompt(heading="Stop Recording", callback=self.__class__.stop_recording)
@@ -5530,7 +5530,7 @@ class Print:
                 if token: Print.tokens.pop(token, None)
         dialog.print_file(None, setup, file, cancellable, done, None)
 
-class PipewireObject(ListObject):
+class PipeWireObject(ListObject):
     display_icon = GObject.Property(type=object)
     props = GObject.Property(type=object)
     params = GObject.Property(type=object)
@@ -5545,7 +5545,7 @@ class PipewireObject(ListObject):
     def __init__(self, obj):
         super().__init__(id=obj["id"])
         self.load_obj(obj)
-        PipewireObject.objects.append(self)
+        PipeWireObject.objects.append(self)
 
     def load_obj(self, obj):
         self.changing = True
@@ -5567,9 +5567,9 @@ class PipewireObject(ListObject):
             self.media_class = c
         self.changing = False
 
-PipewireObject.objects = List(PipewireObject, "id", static=True)
+PipeWireObject.objects = List(PipeWireObject, "id", static=True)
 
-class PipewireDevice(PipewireObject):
+class PipeWireDevice(PipeWireObject):
     input = GObject.Property(type=List)
     output = GObject.Property(type=List)
     input_selected = GObject.Property(type=int)
@@ -5620,7 +5620,7 @@ class PipewireDevice(PipewireObject):
         if self.changing: return
         if name == "selected":
             i = self.params.get("EnumProfile", [{"index": 0}])[self.selected]
-            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-profile {self.id} {i['index']}")
+            if PipeWireManager.wpctl: Spawner(f"{PipeWireManager.wpctl} set-profile {self.id} {i['index']}")
             else: Spawner(f"pw-cli set-param {self.id} Profile '{{ index = {i['index']} }}'")
         if name.startswith(("input-", "output-")) and name.endswith("-selected"):
             v = self.get_property(name)
@@ -5629,21 +5629,21 @@ class PipewireDevice(PipewireObject):
             i = [i for i in self.params.get("EnumRoute", []) if i["direction"] == name][v]
             device = e["device"] if e and e["device"] in i["devices"] else next(iter(i["devices"]), 0)
             v = self.get_property(name.lower())
-            node = next((i for i in PipewireNode.list if i.device == self and i.model == v), None)
-            if PipewireManager.wpctl and node: Spawner(f"{PipewireManager.wpctl} set-route {node.id} {i['index']}")
+            node = next((i for i in PipeWireNode.list if i.device == self and i.model == v), None)
+            if PipeWireManager.wpctl and node: Spawner(f"{PipeWireManager.wpctl} set-route {node.id} {i['index']}")
             else: Spawner(f"pw-cli set-param {self.id} Route '{{ index = {i['index']}, device = {device}, save = true }}'")
 
     @staticmethod
-    def filter(i): return isinstance(i, PipewireDevice)
+    def filter(i): return isinstance(i, PipeWireDevice)
 
-    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipeWireObject.objects)
 
-class PipewireNode(PipewireObject):
+class PipeWireNode(PipeWireObject):
     mute = GObject.Property(type=bool, default=False)
     can_link = GObject.Property(type=bool, default=False)
     default = GObject.Property(type=bool, default=False)
     locked = GObject.Property(type=bool, default=False)
-    device = GObject.Property(type=PipewireDevice)
+    device = GObject.Property(type=PipeWireDevice)
     channels = GObject.Property(type=List)
     input_ports = GObject.Property(type=Gio.ListModel)
     links_model = GObject.Property(type=Gio.ListModel)
@@ -5652,16 +5652,16 @@ class PipewireNode(PipewireObject):
     def __init__(self, obj):
         super().__init__(obj)
         def f(i): return i.node == self
-        self.input_ports = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f), model=PipewirePort.list)
+        self.input_ports = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f), model=PipeWirePort.list)
         def f2(i): return i.output_node == self
-        self.links_model = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f2), model=PipewireLink.list)
+        self.links_model = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(f2), model=PipeWireLink.list)
         self.links_model.connect("items-changed", self.__class__.links_changed, self)
         self.input_ports.bind_property("n-items", self, "can-link", DEFAULT_BIND, bool_bind)
         if self.media_class in ("Audio/Sink", "Audio/Source"):
             p = "input" if self.media_class == "Audio/Source" else "output"
-            if p == "input": PipewireManager.bind_property("default-audio-source", self, "default", DEFAULT_BIND, self.__class__.default_bind)
-            if p == "output": PipewireManager.bind_property("default-audio-sink", self, "default", DEFAULT_BIND, self.__class__.default_bind)
-            self.device = PipewireObject.objects[str(self.props.get("device.id"))]
+            if p == "input": PipeWireManager.bind_property("default-audio-source", self, "default", DEFAULT_BIND, self.__class__.default_bind)
+            if p == "output": PipeWireManager.bind_property("default-audio-sink", self, "default", DEFAULT_BIND, self.__class__.default_bind)
+            self.device = PipeWireObject.objects[str(self.props.get("device.id"))]
             if self.device:
                 self.device.bind_property(p, self, "model", DEFAULT_BIND)
                 self.device.bind_property(p + "-selected", self, "selected", SYNC_BIND)
@@ -5742,10 +5742,10 @@ class PipewireNode(PipewireObject):
             return
         if self.changing: return
         if name == "mute":
-            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-mute {self.id} toggle")
+            if PipeWireManager.wpctl: Spawner(f"{PipeWireManager.wpctl} set-mute {self.id} toggle")
             else: Spawner(f"pw-cli set-param {self.id} Props '{{ mute = {'true' if self.mute else 'false'} }}'")
         if name == "default" and self.media_class in ("Audio/Source", "Audio/Sink") and self.default:
-            if PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-default {self.id}")
+            if PipeWireManager.wpctl: Spawner(f"{PipeWireManager.wpctl} set-default {self.id}")
             else: Spawner(f"pw-metadata -n default 0 default.audio.{self.media_class.rsplit('/', 1)[-1].lower()} '{{\"name\":\"{self.name}\"}}' Spa:String:JSON")
 
     @staticmethod
@@ -5760,18 +5760,18 @@ class PipewireNode(PipewireObject):
     def to_string(self): return Gtk.StringObject.new(self.title)
 
     @staticmethod
-    def filter(i): return isinstance(i, PipewireNode)
+    def filter(i): return isinstance(i, PipeWireNode)
 
-    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipeWireObject.objects)
 
-for k, v in {"recording": "Stream/Input/Audio", "playback": "Stream/Output/Audio", "output": "Audio/Sink", "input": "Audio/Source"}.items(): setattr(PipewireNode, k, Gtk.FilterListModel(filter=Gtk.StringFilter(search=v, match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipewireObject, None, "media-class")), model=PipewireNode.list))
+for k, v in {"recording": "Stream/Input/Audio", "playback": "Stream/Output/Audio", "output": "Audio/Sink", "input": "Audio/Source"}.items(): setattr(PipeWireNode, k, Gtk.FilterListModel(filter=Gtk.StringFilter(search=v, match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipeWireObject, None, "media-class")), model=PipeWireNode.list))
 
-PipewireNode.recordable = Gtk.FilterListModel(filter=Gtk.BoolFilter(expression=Gtk.PropertyExpression.new(PipewireNode, None, "can-link")), model=PipewireNode.list)
-PipewireNode.recordable_options = Gtk.FlattenListModel.new(List(Gio.ListModel, None, [Gtk.StringList.new(["None"]), Gtk.MapListModel.new(PipewireNode.recordable, PipewireNode.to_string)]))
+PipeWireNode.recordable = Gtk.FilterListModel(filter=Gtk.BoolFilter(expression=Gtk.PropertyExpression.new(PipeWireNode, None, "can-link")), model=PipeWireNode.list)
+PipeWireNode.recordable_options = Gtk.FlattenListModel.new(List(Gio.ListModel, None, [Gtk.StringList.new(["None"]), Gtk.MapListModel.new(PipeWireNode.recordable, PipeWireNode.to_string)]))
 
 class Channel(ListObject):
     name = GObject.Property(type=str, default="")
-    node = GObject.Property(type=PipewireNode)
+    node = GObject.Property(type=PipeWireNode)
     value = GObject.Property(type=float, minimum=0.0, default=0.0, maximum=20.0)
     changing = GObject.Property(type=bool, default=False)
 
@@ -5785,15 +5785,15 @@ class Channel(ListObject):
             if self.node.device:
                 routes = self.node.device.params.get("Route", [])
                 route = next((r for r in routes if r.get("direction") == ("Output" if self.node.media_class == "Audio/Sink" else "Input")), None)
-                if self.node.locked and PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
+                if self.node.locked and PipeWireManager.wpctl: Spawner(f"{PipeWireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
                 elif route: Spawner(f"pw-cli set-param {self.node.device.id} Route '{{ index = {route['index']}, device = {route['device']}, props = {{ channelVolumes = [ {volume_string} ] }} }}'")
             else:
-                if self.node.locked and PipewireManager.wpctl: Spawner(f"{PipewireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
+                if self.node.locked and PipeWireManager.wpctl: Spawner(f"{PipeWireManager.wpctl} set-volume {self.node.id} {self.value * 100:.0f}%")
                 else: Spawner(f"pw-cli set-param {self.node.id} Props '{{ channelVolumes = [ {volume_string} ] }}'")
 
-class PipewirePort(PipewireObject):
+class PipeWirePort(PipeWireObject):
     direction = GObject.Property(type=str)
-    node = GObject.Property(type=PipewireNode)
+    node = GObject.Property(type=PipeWireNode)
 
     def __init__(self, obj):
         super().__init__(obj)
@@ -5803,23 +5803,23 @@ class PipewirePort(PipewireObject):
         super().load_obj(obj)
         self.changing = True
         self.direction = self.props.get("port.direction", "")
-        self.node = PipewireObject.objects[str(self.props["node.id"])]
+        self.node = PipeWireObject.objects[str(self.props["node.id"])]
         self.name = self.props.get("port.name", "Unknown")
         self.title = f"{self.node.title} - {self.name}"
         self.changing = False
 
     @staticmethod
-    def filter(i): return isinstance(i, PipewirePort)
+    def filter(i): return isinstance(i, PipeWirePort)
 
-    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipeWireObject.objects)
 
-PipewirePort.input = Gtk.FilterListModel(filter=Gtk.StringFilter(search="in", match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipewirePort, None, "direction")), model=PipewirePort.list)
+PipeWirePort.input = Gtk.FilterListModel(filter=Gtk.StringFilter(search="in", match_mode=Gtk.StringFilterMatchMode.EXACT, ignore_case=False, expression=Gtk.PropertyExpression.new(PipeWirePort, None, "direction")), model=PipeWirePort.list)
 
-class PipewireLink(PipewireObject):
-    input_port = GObject.Property(type=PipewirePort)
-    input_node = GObject.Property(type=PipewireNode)
-    output_port = GObject.Property(type=PipewirePort)
-    output_node = GObject.Property(type=PipewireNode)
+class PipeWireLink(PipeWireObject):
+    input_port = GObject.Property(type=PipeWirePort)
+    input_node = GObject.Property(type=PipeWireNode)
+    output_port = GObject.Property(type=PipeWirePort)
+    output_node = GObject.Property(type=PipeWireNode)
 
     def __init__(self, obj):
         super().__init__(obj)
@@ -5829,17 +5829,17 @@ class PipewireLink(PipewireObject):
         self.changing = True
         info = obj.get("info", {}) or {}
         for i in ("out", "in"):
-            setattr(self, f"{i}put_port", PipewireObject.objects[str(info.get(f"{i}put-port-id"))])
-            setattr(self, f"{i}put_node", PipewireObject.objects[str(info.get(f"{i}put-node-id"))])
+            setattr(self, f"{i}put_port", PipeWireObject.objects[str(info.get(f"{i}put-port-id"))])
+            setattr(self, f"{i}put_node", PipeWireObject.objects[str(info.get(f"{i}put-node-id"))])
         self.title = f"{self.output_port.name} → {self.input_port.title}"
         self.changing = False
 
     @staticmethod
-    def filter(i): return isinstance(i, PipewireLink)
+    def filter(i): return isinstance(i, PipeWireLink)
 
-    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipewireObject.objects)
+    list = Gtk.FilterListModel(filter=Gtk.CustomFilter.new(filter), model=PipeWireObject.objects)
 
-class PipewireTag(Tag):
+class PipeWireTag(Tag):
     @staticmethod
     def remove(b):
         tag = b.get_ancestor(Tag)
@@ -5847,7 +5847,7 @@ class PipewireTag(Tag):
         n = [i for i in tag.get_parent()].index(tag)
         Spawner(f"pw-cli destroy {item.links_model.get_item(n).id}")
 
-class PipewireItem:
+class PipeWireItem:
     def __init__(self, actions=True, mute=True, volume=True, link=True, model=True):
         super().__init__(child=Gtk.Box(css_name="content", hexpand=True))
         self.image = Gtk.Image(valign=Gtk.Align.CENTER)
@@ -5876,14 +5876,14 @@ class PipewireItem:
         if link:
             self.link = Button(t=Gtk.ToggleButton, icon_name="insert-link-symbolic", tooltip_text="Link")
             self.actions.prepend(self.link)
-            self.links = TagRow(title="Links", drag=False, tag_class=PipewireTag)
+            self.links = TagRow(title="Links", drag=False, tag_class=PipeWireTag)
             group = Adw.PreferencesGroup()
-            self.from_combo = Adw.ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipewireObject, None, "name"))
-            t = Adw.ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipewireObject, None, "title"), model=PipewirePort.input)
+            self.from_combo = Adw.ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "name"))
+            t = Adw.ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "title"), model=PipeWirePort.input)
             for i in (self.from_combo, t):
                 group.add(i)
-                PipewireItem.model_wrap(i)
-            self.links.prompt = Prompt(callback=PipewireItem.do_add_link, heading="New Link", extra_child=group)
+                PipeWireItem.model_wrap(i)
+            self.links.prompt = Prompt(callback=PipeWireItem.do_add_link, heading="New Link", extra_child=group)
             self.links.prompt.tagrow = self.links
             group = Adw.PreferencesGroup()
             group.add(self.links)
@@ -5912,16 +5912,16 @@ class PipewireItem:
 
     @staticmethod
     def model_wrap(w, *_):
-        w.connect("notify::selected-item", PipewireItem.try_model_wrap)
+        w.connect("notify::selected-item", PipeWireItem.try_model_wrap)
         if isinstance(w, Gtk.DropDown):
             w = w.get_template_child(Gtk.DropDown, "button_item")
         if isinstance(w, Adw.ComboRow):
             w = w.get_template_child(Adw.ComboRow, "current")
-        w.connect("map", PipewireItem.try_model_wrap)
-        PipewireItem.try_model_wrap(w)
+        w.connect("map", PipeWireItem.try_model_wrap)
+        PipeWireItem.try_model_wrap(w)
 
     @staticmethod
-    def try_model_wrap(w, *_): Task.invoke(PipewireItem.do_model_wrap, w)
+    def try_model_wrap(w, *_): Task.invoke(PipeWireItem.do_model_wrap, w)
 
     @staticmethod
     def do_model_wrap(w, *_):
@@ -5968,7 +5968,7 @@ class PipewireItem:
         for n, i in enumerate(v or []):
             s = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=Gtk.Adjustment.new(0, 0, 1, 0.01, 0.10, 0.00))
             if n != 0 and lock: lock.bind_property("tooltip-text", s, "visible", DEFAULT_BIND, self.__class__.lock_bind)
-            volume.bindings.append(i.bind_property("value", s.get_adjustment(), "value", SYNC_BIND, PipewireItem.max_volume_bind))
+            volume.bindings.append(i.bind_property("value", s.get_adjustment(), "value", SYNC_BIND, PipeWireItem.max_volume_bind))
             s.get_adjustment().bind_property("value", s, "tooltip-text", DEFAULT_BIND, self.__class__.format_func)
             box.append(s)
         return box
@@ -5993,12 +5993,12 @@ class PipewireItem:
             self.bindings.append(self.item.bind_property("model", self.model, "model", DEFAULT_BIND))
             self.bindings.append(self.item.bind_property("selected", self.model, "selected", SYNC_BIND))
 
-class PipewireStreamItem(PipewireItem, ListItem):
+class PipeWireStreamItem(PipeWireItem, ListItem):
     def __init__(self): super().__init__()
 
     def bind(self): super().bind()
 
-class PipewireAudioItem(PipewireItem, ListItem):
+class PipeWireAudioItem(PipeWireItem, ListItem):
     def __init__(self):
         super().__init__()
         self.default = Button(t=Gtk.ToggleButton, icon_name="emblem-default", tooltip_text="Default")
@@ -6008,27 +6008,27 @@ class PipewireAudioItem(PipewireItem, ListItem):
         super().bind()
         self.bindings.append(self.item.bind_property("default", self.default, "active", SYNC_BIND))
 
-class PipewireDeviceItem(PipewireItem, ListItem):
+class PipeWireDeviceItem(PipeWireItem, ListItem):
     def __init__(self):
         super().__init__(mute=False, volume=False, link=False)
 
-class PipewireManager(Adw.Bin):
+class PipeWireManager(Adw.Bin):
     wpctl = ""
     default_audio_sink = GObject.Property(type=str)
     default_audio_source = GObject.Property(type=str)
     def __init__(self):
-        global PipewireManager
-        PipewireManager = self
+        global PipeWireManager
+        PipeWireManager = self
         page = GroupsPage()
         super().__init__(child=page)
-        PipewireManager.wpctl = which("wpctl")
+        PipeWireManager.wpctl = which("wpctl")
         self.add_css_class("audio")
         for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
             group = Adw.PreferencesGroup()
             for i in g:
                 r = Adw.ExpanderRow(title=i.title())
                 view = Gtk.ListView(show_separators=True, model=Gtk.NoSelection())
-                view.set_factory(getattr(PipewireStreamItem if n == 0 else PipewireAudioItem if n == 1 else PipewireDeviceItem, "factory"))
+                view.set_factory(getattr(PipeWireStreamItem if n == 0 else PipeWireAudioItem if n == 1 else PipeWireDeviceItem, "factory"))
                 view.set_css_classes(["separators"])
                 o = Gtk.Overlay(css_name="class", child=view)
                 s = Gtk.Label(label=f"No {i.title().rstrip('s')}s", css_classes=["heading"])
@@ -6036,7 +6036,7 @@ class PipewireManager(Adw.Bin):
                 o.add_overlay(s)
                 row = Adw.PreferencesRow(selectable=False, activatable=False, focusable=False, child=o)
                 r.add_row(row)
-                view.get_model().set_model(PipewireDevice.list if i == "devices" else getattr(PipewireNode, i))
+                view.get_model().set_model(PipeWireDevice.list if i == "devices" else getattr(PipeWireNode, i))
                 group.add(r)
             page.add(group)
         self.decoder = JSONDecoder()
@@ -6064,20 +6064,20 @@ class PipewireManager(Adw.Bin):
             for i in data:
                 type = i.get("type", "")
                 if not type or type in ("PipeWire:Interface:Link", "PipeWire:Interface:Device", "PipeWire:Interface:Node", "PipeWire:Interface:Port"):
-                    e = PipewireObject.objects[str(i["id"])]
+                    e = PipeWireObject.objects[str(i["id"])]
                     if e:
                         if not type or i.get("info") == None:
-                            PipewireObject.objects.remove(e)
+                            PipeWireObject.objects.remove(e)
                             continue
                         e.load_obj(i)
                         continue
                     if not type or i.get("info") == None: continue
                 if type: dump.setdefault(type, []).append(i)
-            for i in dump.get("PipeWire:Interface:Device", []): PipewireDevice(i)
+            for i in dump.get("PipeWire:Interface:Device", []): PipeWireDevice(i)
             d = False
             for i in dump.get("PipeWire:Interface:Node", []):
                 d = True
-                PipewireNode(i)
+                PipeWireNode(i)
             for i in dump.get("PipeWire:Interface:Metadata", []):
                 if i.get("props", {}).get("metadata.name", "") == "default":
                     for i in i["metadata"]:
@@ -6086,13 +6086,13 @@ class PipewireManager(Adw.Bin):
                         if i.get("key", "") == "default.audio.source":
                             self.default_audio_source = str(i["value"]["name"])
             for i in dump.get("PipeWire:Interface:Port", []):
-                PipewirePort(i)
+                PipeWirePort(i)
                 d = True
-            for i in dump.get("PipeWire:Interface:Link", []): PipewireLink(i)
+            for i in dump.get("PipeWire:Interface:Link", []): PipeWireLink(i)
             if d:
-                f = PipewireNode.recordable.get_filter()
-                PipewireNode.recordable.set_filter(None)
-                PipewireNode.recordable.set_filter(f)
+                f = PipeWireNode.recordable.get_filter()
+                PipeWireNode.recordable.set_filter(None)
+                PipeWireNode.recordable.set_filter(f)
         return True
 
     @staticmethod
