@@ -791,7 +791,7 @@ class Background(LayerShell):
 
 class Wallpaper(LayerShell):
     overlay = GObject.Property(type=Gtk.Overlay)
-    before = GObject.Property(type=Adw.Bin)
+    before = GObject.Property(type=Bin)
     wm_connect = False
     def __init__(self):
         global Wallpaper
@@ -809,9 +809,9 @@ class Wallpaper(LayerShell):
             return
         self.wm_connect = WM.connect("notify::is-overview", self.__class__.overview_changed)
         if not self.before:
-            self.before = Adw.Bin(css_name="before", hexpand=True, vexpand=True)
+            self.before = Bin(css_name="before", hexpand=True, vexpand=True)
         if not self.overlay:
-            self.overlay = Gtk.Overlay(child=Adw.Bin())
+            self.overlay = Gtk.Overlay(child=Bin())
             self.overlay.add_overlay(self.before)
             self.set_content(self.overlay)
         self.present()
@@ -2281,7 +2281,7 @@ class Clipboard(Gtk.Overlay):
     def setup_header(self, header):
         search = Gtk.SearchEntry(placeholder_text="Search")
         self.bind_property("search", search, "text", SYNC_BIND)
-        toolbar = header.get_ancestor(Adw.ToolbarView)
+        toolbar = header.get_ancestor(ToolbarView)
         search_bar = Gtk.SearchBar(child=search, key_capture_widget=self)
         if header.get_root() and not header.get_root().lookup_action("search"): header.get_root().add_action(Gio.SimpleAction.new_stateful("search", None, get_variant(False)))
         if header.get_root() and header.get_root().lookup_action("search"): header.get_root().lookup_action("search").bind_property("state", search_bar, "search-mode-enabled", SYNC_BIND, unpack_bind, variant_bind)
@@ -2758,8 +2758,8 @@ class AppChooser(Window):
         status = Adw.StatusPage(title="No Apps", icon_name="preferences-desktop-apps-symbolic")
         gridview.get_model().bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         overlay.add_overlay(status)
-        self.set_content(Adw.ToolbarView(content=overlay))
-        header = Adw.HeaderBar()
+        self.set_content(ToolbarView(content=overlay))
+        header = Gtk.HeaderBar()
         header.pack_end(Button(action_name="win.show-all", bindings=[(self.lookup_action("show-all"), "state", None, "tooltip-text", None, self.__class__.tooltip_bind), (None, "tooltip-text", None, "icon-name", None, self.__class__.icon_bind)]))
         header.set_tooltip_text(self.uri)
         self.get_content().add_top_bar(header)
@@ -2832,11 +2832,11 @@ class AppEditor(Window):
     box = GObject.Property(type=Adw.PreferencesGroup)
     def __init__(self, app):
         box = Adw.PreferencesGroup()
-        super().__init__(content=Adw.ToolbarView(content=Gtk.ScrolledWindow(child=box)))
+        super().__init__(content=ToolbarView(content=Gtk.ScrolledWindow(child=box)))
         self.box = box
         self.app = app
         self.set_properties(default_width=450, default_height=450, title=app.id)
-        header = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
+        header = Gtk.HeaderBar(show_title_buttons=False)
         header.pack_start(Button(callback=self.__class__.cancel, label="Cancel"))
         header.pack_end(Button(callback=self.__class__.confirm, label="Confirm", css_classes=("suggested-action",)))
         self.get_content().add_top_bar(header)
@@ -3529,8 +3529,8 @@ class ImageCopy:
 class Palette(Palette, Window):
     def __init__(self, color):
         super().__init__(title=self.__class__.__name__)
-        self.set_content(Adw.ToolbarView(extend_content_to_top_edge=True, content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)))
-        header = Adw.HeaderBar(show_title=False)
+        self.set_content(ToolbarView(extend_content_to_top_edge=True, content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)))
+        header = Gtk.HeaderBar(title_widget=Bin())
         header.pack_start(Button(icon_name="color-select", css_classes=["flat", "circular"], callback=self.__class__.do))
         self.get_content().add_top_bar(header)
         box = self.get_content().get_content()
@@ -4145,9 +4145,9 @@ class Vault(ListObject):
             if i == "idle": r.set_tooltip_text("Durations are specified like \"500s\" or \"2h45m\"")
             if i == "allow_other": r.set_tooltip_text("Only works if user_allow_other is set in /etc/fuse.conf")
             group.add(r)
-        toolbar = Adw.ToolbarView(content=page)
+        toolbar = ToolbarView(content=page)
         toolbar.vault = vault
-        header = Adw.HeaderBar()
+        header = Gtk.HeaderBar()
         if self:
             header.pack_end(Button(icon_name="user-trash", tooltip_text="Delete", callback=Vault.delete))
             header.pack_end(Button(icon_name="document-edit", tooltip_text="Change Password", callback=Vault.change_password))
@@ -4162,14 +4162,14 @@ class Vault(ListObject):
     @staticmethod
     def do_change_name(r):
         text = r.get_text()
-        t = r.get_ancestor(Adw.ToolbarView)
+        t = r.get_ancestor(ToolbarView)
         if not hasattr(t, "vault"): return
         if Vault.list[text]: return Toast(f"{text} already exists!")
         t.vault.cypherdir = text
 
     @staticmethod
     def change_password(b):
-        toolbar = b.get_ancestor(Adw.ToolbarView)
+        toolbar = b.get_ancestor(ToolbarView)
         if not hasattr(toolbar, "vault"): return
         g = Adw.PreferencesGroup()
         p = Prompt(callback=Vault.do_change_password, heading="Change Password", extra_child=g)
@@ -4247,7 +4247,7 @@ class Vault(ListObject):
 
     @staticmethod
     def delete(b):
-        toolbar = b.get_ancestor(Adw.ToolbarView)
+        toolbar = b.get_ancestor(ToolbarView)
         if not hasattr(toolbar, "vault"): return
         p = Prompt(callback=Vault.do_delete, heading="Delete Vault?", body="This will not delete any files/folders")
         p.vault = toolbar.vault
@@ -4265,7 +4265,7 @@ class Vault(ListObject):
 
     @staticmethod
     def do_add(b):
-        toolbar = b.get_ancestor(Adw.ToolbarView)
+        toolbar = b.get_ancestor(ToolbarView)
         if not hasattr(toolbar, "vault"): return
         if Vault.list[toolbar.vault.cypherdir]: return Toast(f"{toolbar.vault.cypherdir} already exists!")
         Vault.list.append(toolbar.vault)
@@ -4339,7 +4339,7 @@ class VaultItem(ListItem):
     @staticmethod
     def title_bind(b, v): return v or "Unnamed"
 
-class Vaults(Adw.Bin):
+class Vaults(Bin):
     pause = GObject.Property(type=bool, default=False)
     def __init__(self):
         global Vaults
@@ -4503,8 +4503,8 @@ class Settings(Window):
         Settings = self
         stack = Adw.ViewStack()
         self.set_visible_child_name = stack.set_visible_child_name
-        toolbar2 = Adw.ToolbarView(content=Adw.ViewSwitcherSidebar(stack=stack))
-        header2 = Adw.HeaderBar()
+        toolbar2 = ToolbarView(content=Adw.ViewSwitcherSidebar(stack=stack))
+        header2 = Gtk.HeaderBar(show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
         view = Adw.OverlaySplitView(content=Adw.NavigationPage(title="Content", child=stack), sidebar=Adw.NavigationPage(title="Settings", child=toolbar2))
@@ -4517,8 +4517,8 @@ class Settings(Window):
         self.breakpoint.add_setter(view, "collapsed", True)
         self.add_breakpoint(self.breakpoint)
         for page, groups in self.__class__.pages.items():
-            toolbar = Adw.ToolbarView()
-            header = Adw.HeaderBar()
+            toolbar = ToolbarView()
+            header = Gtk.HeaderBar()
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
@@ -4653,7 +4653,7 @@ class Settings(Window):
         return f":root {{ --accent-color-bg: {v}; --accent-color-fg: {v}; --accent-color: {v}; --accent-blue: {v}; }}"
 
     def popout_button(self, content, header):
-        toolbar = header.get_ancestor(Adw.ToolbarView)
+        toolbar = header.get_ancestor(ToolbarView)
         toolbar.content = content
         header.pack_end(Button(callback=self.__class__.do_popout_button, bindings=[(content, "root", None, "icon-name", DEFAULT_BIND, self.__class__.popout_button_icon_bind), (None, "icon-name", None, "tooltip-text", DEFAULT_BIND, self.__class__.popout_button_tooltip_bind)]))
 
@@ -4678,8 +4678,8 @@ class Settings(Window):
                 root.close()
         else:
             page_toolbar.set_content(Adw.StatusPage(title=f"{page} is open in another window"))
-            toolbar = Adw.ToolbarView(content=content)
-            header = Adw.HeaderBar()
+            toolbar = ToolbarView(content=content)
+            header = Gtk.HeaderBar()
             toolbar.add_top_bar(header)
             Settings.popout_button(content, header)
             w = Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=Adw.ToastOverlay(child=toolbar))
@@ -4701,7 +4701,7 @@ class Settings(Window):
 
     @staticmethod
     def do_popout(b):
-        w = b.get_ancestor(Adw.ToolbarView)
+        w = b.get_ancestor(ToolbarView)
         view = b.get_ancestor(Adw.NavigationView)
         page = view.get_visible_page()
         page.set_child(None)
@@ -4712,8 +4712,8 @@ class Settings(Window):
 
     @staticmethod
     def view_page(title, path):
-        toolbar = Adw.ToolbarView(content=View(uri_encode(path)))
-        header = Adw.HeaderBar()
+        toolbar = ToolbarView(content=View(uri_encode(path)))
+        header = Gtk.HeaderBar()
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
         page = Adw.NavigationPage(title=title, child=toolbar)
@@ -5868,7 +5868,7 @@ class PipeWireItem:
             self.mute = Button(t=Gtk.ToggleButton, tooltip_text="Mute", icon_name="audio-volume-muted")
             self.actions.append(self.mute)
         if volume:
-            self.volume = Adw.Bin(css_name="volume")
+            self.volume = Bin(css_name="volume")
             box.append(self.volume)
             if actions:
                 self.lock = Button(callback=self.__class__.lock_toggle, bindings=[(None, "tooltip-text", None, "icon-name", DEFAULT_BIND, self.__class__.lock_icon_bind)])
@@ -6012,7 +6012,7 @@ class PipeWireDeviceItem(PipeWireItem, ListItem):
     def __init__(self):
         super().__init__(mute=False, volume=False, link=False)
 
-class PipeWireManager(Adw.Bin):
+class PipeWireManager(Bin):
     wpctl = ""
     default_audio_sink = GObject.Property(type=str)
     default_audio_source = GObject.Property(type=str)
