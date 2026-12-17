@@ -1246,28 +1246,28 @@ class Controller(GObject.Object):
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="Next")
+                Player.handle_dbus(m="Next")
             else:
                 self.send(Pointer, "Left", v)
         if name == "circle":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="Previous")
+                Player.handle_dbus(m="Previous")
             else:
                 self.send(Pointer, "Right", v)
         if name == "triangle":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="PlayPause")
+                Player.handle_dbus(m="PlayPause")
             else:
                 self.send(Pointer, "Middle", v)
         if name == "square":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="Shift")
+                Player.handle_dbus(m="Shift")
             elif WM.is_overview and v and getattr(Niri, "connection", None): Niri.request("Action", { "CloseWindow": {} })
         if name == "r2":
             if getattr(self, "ps", False) and v:
@@ -1299,13 +1299,13 @@ class Controller(GObject.Object):
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="Forward")
+                Player.handle_dbus(m="Forward")
             elif v: Pointer.send("EXTRA")
         if name == "l1":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
                 self.comboed.add(name)
-                call(i=PL_ID, m="Backward")
+                Player.handle_dbus(m="Backward")
             elif v and Pointer: Pointer.send("SIDE")
         if name in ("up", "down", "left", "right"):
             if WM.is_overview and v and getattr(Niri, "connection", None):
@@ -2022,7 +2022,7 @@ class Notifications(Gtk.Overlay):
         self.do_not_disturb = DataSetting["Do Not Disturb"] or False
         self.connect("notify::do-not-disturb", self.__class__.dnd_changed)
         self.connect("notify::pause", self.__class__.pause_changed)
-        empty = Adw.StatusPage(title="Empty", icon_name="preferences-system-notifications-symbolic")
+        empty = StatusPage(title="Empty", icon_name="preferences-system-notifications-symbolic")
         Notification.list.bind_property("n-items", empty, "visible", DEFAULT_BIND, invert_bool_bind)
         self.add_overlay(empty)
         self.add_css_class("notifications")
@@ -2254,8 +2254,8 @@ class ClipboardItem(Gtk.Overlay):
 class Clipboard(Gtk.Overlay):
     list = []
     masonry = GObject.Property(type=Masonry)
-    empty = GObject.Property(type=Adw.StatusPage)
-    no_results = GObject.Property(type=Adw.StatusPage)
+    empty = GObject.Property(type=StatusPage)
+    no_results = GObject.Property(type=StatusPage)
 
     search = GObject.Property(type=str)
     pause = GObject.Property(type=bool, default=False)
@@ -2268,7 +2268,7 @@ class Clipboard(Gtk.Overlay):
         super().__init__()
         self.masonry = Masonry()
         self.set_child(self.masonry)
-        self.empty, self.no_results = Adw.StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), Adw.StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
+        self.empty, self.no_results = StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
         self.add_overlay(self.empty)
         self.add_overlay(self.no_results)
         self.connect("notify::search", ClipboardData.items_changed)
@@ -2755,7 +2755,7 @@ class AppChooser(Window):
         gridview.connect("activate", self.__class__.selection_activate)
         App.default.set_accels_for_action("win.show-all", ["<primary>h"])
         overlay = Gtk.Overlay(child=Gtk.ScrolledWindow(child=gridview))
-        status = Adw.StatusPage(title="No Apps", icon_name="preferences-desktop-apps-symbolic")
+        status = StatusPage(title="No Apps", icon_name="preferences-desktop-apps-symbolic")
         gridview.get_model().bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         overlay.add_overlay(status)
         self.set_content(ToolbarView(content=overlay))
@@ -3724,7 +3724,7 @@ class Player(Window):
     unshift = GObject.Property(type=Gtk.Button)
     shuffle = GObject.Property(type=Gtk.ToggleButton)
     next = GObject.Property(type=Gtk.Button)
-    empty = GObject.Property(type=Adw.StatusPage)
+    empty = GObject.Property(type=StatusPage)
     controls = GObject.Property(type=Gtk.CenterBox)
     cover = GObject.Property(type=Gtk.Picture)
     default_cover = GObject.Property(type=Gdk.Paintable)
@@ -3759,7 +3759,6 @@ class Player(Window):
             self.default_cover = Gtk.Svg.new_from_resource("/org/gtk/libgtk/icons/folder-music-symbolic.svg")
         except:
             self.default_cover = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path("/usr/share/icons/Adwaita/symbolic/places/folder-music-symbolic.svg"), 1, 1)
-        self.spinner = Adw.SpinnerPaintable.new(self)
         self.set_properties(title="Player", hide_on_close=True, default_width=360, default_height=364)
         centerbox = Gtk.Box(valign=Gtk.Align.END, halign=Gtk.Align.CENTER, hexpand=True)
         self.backward = Button(css_classes=("flat",), callback=self.__class__.callback, icon_name="media-seek-backward", tooltip_text="Backward")
@@ -3781,16 +3780,16 @@ class Player(Window):
         for i in (self.shuffle, self.loop, self.forward): rightbox.append(i)
         self.controls = Gtk.CenterBox(css_name="controls", valign=Gtk.Align.END, start_widget=leftbox, center_widget=centerbox, end_widget=rightbox)
         self.cover = Gtk.Picture(content_fit=Gtk.ContentFit.COVER)
-        overlay = Gtk.Overlay(child=self.cover)
-        overlay.add_overlay(self.controls)
+        self.overlay = Gtk.Overlay(child=self.cover)
+        self.overlay.add_overlay(self.controls)
         self.controls.bind_property("visible", self.cover, "visible", DEFAULT_BIND)
-        self.empty = Adw.StatusPage(icon_name="folder-music-symbolic", title="Nothing Playing...")
+        self.empty = StatusPage(icon_name="folder-music-symbolic", title="Nothing Playing...")
         self.empty.bind_property("visible", self.controls, "visible", INVERT_BIND)
-        overlay.add_overlay(self.empty)
-        self.set_content(Gtk.WindowHandle(child=overlay))
+        self.overlay.add_overlay(self.empty)
+        self.set_content(Gtk.WindowHandle(child=self.overlay))
         header = Gtk.CenterBox(valign=Gtk.Align.START, start_widget=self.unshift, center_widget=Adw.WindowTitle(), end_widget=self.shift)
         self.bind_property("title", header.get_center_widget(), "title", DEFAULT_BIND)
-        overlay.add_overlay(header)
+        self.overlay.add_overlay(header)
         self.__class__.player_iface = self.__class__.iface + ".Player"
         self.__class__.path = "/" + self.__class__.iface.replace(".", "/")
         self.sync()
@@ -3819,12 +3818,12 @@ class Player(Window):
     def callback(b, p=None):
         self = b.get_root()
         if self.updating: return
-        if b in (self.previous, self.backward, self.forward, self.next): call(i=PL_ID, m=b.get_tooltip_text())
-        if b == self.playback: call(i=PL_ID, m="PlayPause")
-        if b == self.shift: call(i=PL_ID, m="Shift")
-        if b == self.unshift: call(i=PL_ID, m="Unshift")
-        if b == self.loop: call(i=PL_ID, m="Loop")
-        if b.get_visible() and b == self.shuffle: call(i=PL_ID, m="Shuffle")
+        if b in (self.previous, self.backward, self.forward, self.next): Player.handle_dbus(m=b.get_tooltip_text())
+        if b == self.playback: Player.handle_dbus(m="PlayPause")
+        if b == self.shift: Player.handle_dbus(m="Shift")
+        if b == self.unshift: Player.handle_dbus(m="Unshift")
+        if b == self.loop: Player.handle_dbus(m="Loop")
+        if b.get_visible() and b == self.shuffle: Player.handle_dbus(m="Shuffle")
 
     @staticmethod
     def update_loop_icon_name(b, v): return "media-playlist-" + next((f for s, f in Player.loops.items() if s == v), "")
@@ -3850,7 +3849,9 @@ class Player(Window):
         Task.invoke(Player.update)
 
     @staticmethod
-    def finish_func(paintable): Player.cover.set_paintable(paintable)
+    def finish_func(paintable):
+        Player.overlay.set_child(Player.cover)
+        Player.cover.set_paintable(paintable)
 
     @staticmethod
     def properties_changed(*args): Task.invoke(Player.update)
@@ -3870,9 +3871,10 @@ class Player(Window):
         self.cover.remove_css_class("default")
         if u:
             if not (self.cover.get_paintable() and getattr(self.cover.get_paintable(), "uri", "") == u):
-                self.cover.set_paintable(self.spinner)
+                self.overlay.set_child(Spinner())
                 PaintableTask(func=self.__class__.finish_func, uri=u)
         else:
+            self.overlay.set_child(self.cover)
             self.cover.set_paintable(self.default_cover)
             self.cover.add_css_class("default")
         self.volume_button.set_visible("Volume" in props)
@@ -4347,13 +4349,13 @@ class Vaults(Bin):
         super().__init__()
         if Vault.gocryptfs:
             Vault.list = List(Vault, unique="cypherdir", list=App.default.data.read(table="Vaults", return_dict=True, force_tuple=True))
-            status = Adw.StatusPage(title="No Vaults", icon_name="system-lock-screen-symbolic")
+            status = StatusPage(title="No Vaults", icon_name="system-lock-screen-symbolic")
             Vault.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
             v = Gtk.ListView(model=Gtk.NoSelection(model=Vault.list), factory=VaultItem.factory)
             v.set_css_classes([])
             self.set_child(Gtk.Overlay(child=Gtk.ScrolledWindow(child=v)))
             self.get_child().add_overlay(status)
-        else: self.set_child(Adw.StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs"))
+        else: self.set_child(StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs"))
         self.pause = DataSetting["Vaults Pause"] or False
         self.connect("notify::pause", self.__class__.pause_changed)
         self.add_css_class("vaults")
@@ -4375,7 +4377,7 @@ class Controllers(Gtk.Overlay):
     def __init__(self):
         global Controllers
         Controllers = self
-        status = Adw.StatusPage(title="No Controllers", icon_name="input-gaming-symbolic")
+        status = StatusPage(title="No Controllers", icon_name="input-gaming-symbolic")
         Controller.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         v = Gtk.ListView(model=Gtk.NoSelection(model=Controller.list), factory=ControllerItem.factory)
         v.set_css_classes([])
@@ -4671,13 +4673,13 @@ class Settings(Window):
         root = content.get_root()
         content.unparent()
         page_toolbar.set_content(None)
-        if isinstance(page_content, Adw.StatusPage):
+        if isinstance(page_content, StatusPage):
             Task.invoke(page_toolbar.set_content, content)
             if root:
                 root.set_content(None)
                 root.close()
         else:
-            page_toolbar.set_content(Adw.StatusPage(title=f"{page} is open in another window"))
+            page_toolbar.set_content(StatusPage(title=f"{page} is open in another window"))
             toolbar = ToolbarView(content=content)
             header = Gtk.HeaderBar()
             toolbar.add_top_bar(header)
