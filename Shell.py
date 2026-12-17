@@ -1352,7 +1352,7 @@ class ControllerItem(ListItem):
         super().__init__(child=Adw.PreferencesGroup())
         self.led_row = ColorRow(title="LED", with_alpha=False)
         self.emulate_row = Adw.SwitchRow(title="Emulate Xbox Gamepad")
-        self.audio_output_row = ToggleGroupRow(title="Audio Output", toggles=[Adw.Toggle(tooltip=a, icon_name=b + "-symbolic", name=a) for a, b in (("Speakers", "audio-speakers"), ("Headset", "audio-headset"), ("None", "audio-volume-muted"))])
+        self.audio_output_row = ToggleGroupRow(title="Audio Output", toggles=[Toggle(tooltip=a, icon_name=b + "-symbolic", name=a) for a, b in (("Speakers", "audio-speakers"), ("Headset", "audio-headset"), ("None", "audio-volume-muted"))])
         self.audio_output_row.active = "None"
         for i in (self.led_row, self.emulate_row, self.audio_output_row): self.get_child().add(i)
         for n, g in (("volume", ("volume headphones", "volume microphone", "volume speakers")), ("rumble", ("weak rumble", "strong rumble"))):
@@ -4592,7 +4592,7 @@ class Settings(Window):
                     elif t == "AdwColorScheme" and i == "color_scheme":
                         self.color_scheme = Adw.ColorScheme.FORCE_DARK if DataSetting[title] == "Dark" else Adw.ColorScheme.FORCE_LIGHT
                         self.bind_property(i, App.default.get_style_manager(), "color-scheme", DEFAULT_BIND)
-                        r = ToggleGroupRow(toggles=[Adw.Toggle(label=i, name=i, icon_name=ii + "-symbolic") for i, ii in (("Light", "weather-clear"), ("Dark", "weather-clear-night"),)])
+                        r = ToggleGroupRow(toggles=[Toggle(label=i, name=i, icon_name=ii + "-symbolic") for i, ii in (("Light", "weather-clear"), ("Dark", "weather-clear-night"),)])
                         self.bind_property(i, r, "active", SYNC_BIND, self.__class__.color_bind, self.__class__.color_bind)
                     elif t == "PangoFontDescription":
                         if i == "font":
@@ -4654,7 +4654,7 @@ class Settings(Window):
 
     def popout_button(self, content, header):
         toolbar = header.get_ancestor(ToolbarView)
-        toolbar.content = content
+        toolbar._content = content
         header.pack_end(Button(callback=self.__class__.do_popout_button, bindings=[(content, "root", None, "icon-name", DEFAULT_BIND, self.__class__.popout_button_icon_bind), (None, "icon-name", None, "tooltip-text", DEFAULT_BIND, self.__class__.popout_button_tooltip_bind)]))
 
     @staticmethod
@@ -4664,7 +4664,7 @@ class Settings(Window):
 
     def toggle_popout(self, page):
         page_toolbar = self.stack.get_child_by_name(page)
-        content = page_toolbar.content
+        content = page_toolbar._content
         page_content = page_toolbar.get_content()
         page_toolbar.set_content(None)
         page_content.unparent()
