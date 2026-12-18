@@ -4067,13 +4067,12 @@ class Vault(ListObject):
                 spawner.write(password)
                 return
             elif "Your master key is" in text:
-                print(text)
                 text = "".join([i for i in text.split("master key is:", 1)[-1].split("[2m", 1)[-1].split("[0m", 1)[0][:-1] if i.isdigit() or i == "-" or i in ascii_lowercase])
                 box = Gtk.Box(css_name="master-key", valign=Gtk.Align.CENTER, orientation=Gtk.Orientation.VERTICAL)
                 box.append(Gtk.Label(css_classes=["title-1"], label="Your master key is"))
                 box.append(Gtk.Label(justify=Gtk.Justification.CENTER, selectable=True, css_classes=["title-4"], label=text, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR))
                 box.append(Gtk.Label(justify=Gtk.Justification.CENTER, css_classes=["title-2"], label="Write it down somewhere\nThis will not be shown again"))
-                d = Adw.Dialog(child=Gtk.WindowHandle(child=box), content_width=420, content_height=80)
+                d = Gtk.Window(titlebar=Bin(), child=Gtk.WindowHandle(child=box), default_width=420, default_height=80)
                 d.add_css_class("vaults")
                 d.present()
                 return
@@ -4551,7 +4550,7 @@ class Settings(Window):
                 self.connect("notify::portals", self.__class__.do_changed)
                 header.pack_end(s)
             if page == "User":
-                self.avatar = Adw.Avatar(show_initials=True, size=192)
+                self.avatar = Avatar(show_initials=True, size=192)
                 o = Gtk.Overlay(child=self.avatar, halign=Gtk.Align.CENTER)
                 o.add_overlay(Button(css_classes=["blur-background", "circular", "avatar-edit"], halign=Gtk.Align.END, valign=Gtk.Align.END, tooltip_text="Edit", icon_name="document-edit", callback=self.__class__.avatar_edit_prompt))
                 p.add(o)
@@ -6036,7 +6035,7 @@ class PipeWireManager(Bin):
                 s = Gtk.Label(label=f"No {i.title().rstrip('s')}s", css_classes=["heading"])
                 view.get_model().bind_property("n-items", s, "visible", DEFAULT_BIND, invert_bool_bind)
                 o.add_overlay(s)
-                row = Adw.PreferencesRow(selectable=False, activatable=False, focusable=False, child=o)
+                row = PreferencesRow(selectable=False, activatable=False, focusable=False, child=o)
                 r.add_row(row)
                 view.get_model().set_model(PipeWireDevice.list if i == "devices" else getattr(PipeWireNode, i))
                 group.add(r)
