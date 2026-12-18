@@ -292,7 +292,7 @@ for app in ["Files", "Terminal"]:
             Module = util.module_from_spec(spec)
             spec.loader.exec_module(Module)
         except Exception as e:
-            print(e)
+            print(app + ":", e)
             Module = False
     else:
         try:
@@ -1356,7 +1356,7 @@ class ControllerItem(ListItem):
         self.audio_output_row.active = "None"
         for i in (self.led_row, self.emulate_row, self.audio_output_row): self.get_child().add(i)
         for n, g in (("volume", ("volume headphones", "volume microphone", "volume speakers")), ("rumble", ("weak rumble", "strong rumble"))):
-            e = Adw.ExpanderRow(title=n.title())
+            e = ExpanderRow(title=n.title())
             for i in g:
                 r = ScaleRow(title=i.replace(n, "").strip().title())
                 p = f"{i.replace(' ', '_')}"
@@ -1772,7 +1772,7 @@ class Keyboard(EventCodes, LayerShell):
 
     def idle_move(self, d, v=True):
         w = self.get_focus()
-        Adw.Window.do_move_focus(self, d)
+        super().do_move_focus(self, d)
         if w == self.get_focus():
             s = [i for i in w.get_parent()]
             n = s.index(w)
@@ -1894,7 +1894,7 @@ class Keyboard(EventCodes, LayerShell):
         self.set_focus(None)
         self.has_hover = True
         Pointer.send("BTN_LEFT")
-        Adw.Window.present(self)
+        super().present(self)
         if not hasattr(self, "_x"):
             self.realize()
             for i in ("x", "y"): Task.invoke(setattr, self, i, int(DataSetting[f"Keyboard Position {i.upper()}"] or 0))
@@ -1999,7 +1999,7 @@ class NotificationItem(ListItem):
         for i in NotificationPopup.get_all(): i.close()
         if self and self.item: self.item.remove()
 
-class NotificationPopup(Adw.ApplicationWindow):
+class NotificationPopup(ApplicationWindow):
     def __init__(self, notification):
         super().__init__(height_request=1, width_request=1, default_width=360, default_height=100, application=App.default, content=Gtk.WindowHandle(focusable=True, child=NotificationItem(notification)), title=f"{notification.app}'s notification" if notification.app else "Notification")
         self.add_css_class("notifications")
@@ -3755,10 +3755,11 @@ class Player(Window):
         self._speed = self._volume = 0.0
         super().__init__()
         self.add_css_class("player")
-        try:
-            self.default_cover = Gtk.Svg.new_from_resource("/org/gtk/libgtk/icons/folder-music-symbolic.svg")
-        except:
-            self.default_cover = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path("/usr/share/icons/Adwaita/symbolic/places/folder-music-symbolic.svg"), 1, 1)
+        i = Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).lookup_icon("folder-music-symbolic", None, -1, 1, Gtk.TextDirection.NONE, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
+        if i:
+            self.default_cover = Gtk.IconPaintable.new_for_file(i.get_file(), 1, 1)
+        else:
+            self.default_cover = None
         self.set_properties(title="Player", hide_on_close=True, default_width=360, default_height=364)
         centerbox = Gtk.Box(valign=Gtk.Align.END, halign=Gtk.Align.CENTER, hexpand=True)
         self.backward = Button(css_classes=("flat",), callback=self.__class__.callback, icon_name="media-seek-backward", tooltip_text="Backward")
@@ -3915,7 +3916,7 @@ class Player(Window):
             try: Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, current, Player.path, Player.player_iface, None).call_sync(m, None, Gio.DBusCallFlags.NONE, 5000, None)
             except Exception as e:
                 if " is not available now" in str(e): pass
-                else: print(e)
+                else: print("Player:", e)
         elif not "hift" in m and SESSION:
             props = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, current, Player.path, Player.properties_iface, None).call_sync("GetAll", GLib.Variant("(s)", (Player.player_iface,)), Gio.DBusCallFlags.NONE, 5000, None)
             if not props: return
@@ -4156,9 +4157,9 @@ class Vault(ListObject):
         toolbar.add_top_bar(header)
         title = "Edit" if self else "New"
         if Vaults.get_root() == Settings:
-            page = Adw.NavigationPage(title=title, child=toolbar)
+            page = NavigationPage(title=title, child=toolbar)
             Settings.get_content().push(page)
-        else: Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=title, content=Adw.ToastOverlay(child=toolbar)).present()
+        else: ApplicationWindow(default_width=600, default_height=600, application=App.default, title=title, content=ToastOverlay(child=toolbar)).present()
 
     @staticmethod
     def do_change_name(r):
@@ -4446,7 +4447,7 @@ class Settings(Window):
     text_scaling_factor = GObject.Property(type=float, minimum=0.01, maximum=1000.00, default=1.00)
 
     accent_color = GObject.Property(type=RGBA)
-    color_scheme = GObject.Property(type=Adw.ColorScheme, default=Adw.ColorScheme.FORCE_LIGHT)
+    color_scheme = GObject.Property(type=ColorScheme, default=ColorScheme.FORCE_LIGHT)
     high_contrast = GObject.Property(type=bool, default=False)
 
     theme = GObject.Property(type=str)
@@ -4502,19 +4503,19 @@ class Settings(Window):
     def __init__(self):
         global Settings
         Settings = self
-        stack = Adw.ViewStack()
+        stack = ViewStack()
         self.set_visible_child_name = stack.set_visible_child_name
-        toolbar2 = ToolbarView(content=Adw.ViewSwitcherSidebar(stack=stack))
+        toolbar2 = ToolbarView(content=ViewSwitcherSidebar(stack=stack))
         header2 = HeaderBar(show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
-        view = Adw.OverlaySplitView(content=Adw.NavigationPage(title="Content", child=stack), sidebar=Adw.NavigationPage(title="Settings", child=toolbar2))
-        navigation = Adw.NavigationView()
-        navigation.add(Adw.NavigationPage(title="Settings", child=view))
+        view = OverlaySplitView(content=NavigationPage(title="Content", child=stack), sidebar=NavigationPage(title="Settings", child=toolbar2))
+        navigation = NavigationView()
+        navigation.add(NavigationPage(title="Settings", child=view))
         super().__init__(content=navigation)
         self.stack = stack
         self.set_properties(default_width=800, default_height=800, hide_on_close=True)
-        self.breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.new_length(Adw.BreakpointConditionLengthType.MAX_WIDTH, 650, Adw.LengthUnit.PX))
+        self.breakpoint = Breakpoint.new(BreakpointCondition.new_length(BreakpointConditionLengthType.MAX_WIDTH, 650, LengthUnit.PX))
         self.breakpoint.add_setter(view, "collapsed", True)
         self.add_breakpoint(self.breakpoint)
         for page, groups in self.__class__.pages.items():
@@ -4568,11 +4569,11 @@ class Settings(Window):
                 if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             if page == "Advanced":
                 if View and GLib.getenv("NIRI_CONFIG"):
-                    r = Button(callback=self.__class__.do_niri_config, t=Adw.ButtonRow, title="Niri Config")
+                    r = Button(callback=self.__class__.do_niri_config, t=ButtonRow, title="Niri Config")
                     p.add(r)
                     p.get_group(0).set_title("Configs")
                 if View and GLib.getenv("WAYFIRE_CONFIG_FILE"):
-                    r = Button(callback=self.__class__.do_wayfire_config, t=Adw.ButtonRow, title="Wayfire Config")
+                    r = Button(callback=self.__class__.do_wayfire_config, t=ButtonRow, title="Wayfire Config")
                     p.add(r)
                     p.get_group(0).set_title("Configs")
             for k, v in (groups.items() if groups else {}):
@@ -4591,7 +4592,7 @@ class Settings(Window):
                         r = ColorRow()
                         self.bind_property(i, r, "rgba", SYNC_BIND)
                     elif t == "AdwColorScheme" and i == "color_scheme":
-                        self.color_scheme = Adw.ColorScheme.FORCE_DARK if DataSetting[title] == "Dark" else Adw.ColorScheme.FORCE_LIGHT
+                        self.color_scheme = ColorScheme.FORCE_DARK if DataSetting[title] == "Dark" else ColorScheme.FORCE_LIGHT
                         self.bind_property(i, App.default.get_style_manager(), "color-scheme", DEFAULT_BIND)
                         r = ToggleGroupRow(toggles=[Toggle(label=i, name=i, icon_name=ii + "-symbolic") for i, ii in (("Light", "weather-clear"), ("Dark", "weather-clear-night"),)])
                         self.bind_property(i, r, "active", SYNC_BIND, self.__class__.color_bind, self.__class__.color_bind)
@@ -4624,9 +4625,10 @@ class Settings(Window):
                             self.text_scaling_factor = float(v if v != None else 1.0)
                         n = len(str(prop.minimum)) - 2
                         step = 10 ** -(n)
-                        r = Adw.SpinRow.new_with_range(prop.minimum, prop.maximum, float(f"{step:.{n}f}"))
+                        r = SpinRow.new_with_range(prop.minimum, prop.maximum, float(f"{step:.{n}f}"))
                         r.set_digits(n)
                         self.bind_property(i, r, "value", SYNC_BIND)
+                        self.bind_property(i, Gtk.Settings.get_default(), "gtk-xft-dpi", DEFAULT_BIND, self.__class__.dpi_bind)
                     elif t == "gboolean":
                         v = DataSetting[title]
                         setattr(self, i, v if v != None else prop.default)
@@ -4644,9 +4646,12 @@ class Settings(Window):
                     self.connect(f"notify::{i.replace('_', '-')}", self.__class__.do_changed)
             if page == "Portal":
                 g = RowsGroup(title="Permissions")
-                g.add(Button(t=Adw.ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
+                g.add(Button(t=ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
+
+    @staticmethod
+    def dpi_bind(b, v): return 96 * 1024 * v
 
     @staticmethod
     def accent_bind(b, v):
@@ -4660,7 +4665,7 @@ class Settings(Window):
 
     @staticmethod
     def do_popout_button(b):
-        stack = b.get_ancestor(Adw.ViewStack)
+        stack = b.get_ancestor(ViewStack)
         Settings.toggle_popout(stack.get_visible_child_name() if stack else b.get_root().get_name())
 
     def toggle_popout(self, page):
@@ -4683,7 +4688,7 @@ class Settings(Window):
             header = HeaderBar()
             toolbar.add_top_bar(header)
             Settings.popout_button(content, header)
-            w = Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=Adw.ToastOverlay(child=toolbar))
+            w = ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=ToastOverlay(child=toolbar))
             if hasattr(content, "setup_header"): content.setup_header(header)
             w.connect("close-request", self.__class__.do_close_popout_window)
             w.present()
@@ -4703,13 +4708,13 @@ class Settings(Window):
     @staticmethod
     def do_popout(b):
         w = b.get_ancestor(ToolbarView)
-        view = b.get_ancestor(Adw.NavigationView)
+        view = b.get_ancestor(NavigationView)
         page = view.get_visible_page()
         page.set_child(None)
         view.pop()
         b.unparent()
         w.unparent()
-        Adw.Window(content=w, title=page.get_title(), default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
+        ApplicationWIndow(application=App.default, content=w, title=page.get_title(), default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
 
     @staticmethod
     def view_page(title, path):
@@ -4717,7 +4722,7 @@ class Settings(Window):
         header = HeaderBar()
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
-        page = Adw.NavigationPage(title=title, child=toolbar)
+        page = NavigationPage(title=title, child=toolbar)
         Settings.get_content().push(page)
 
     @staticmethod
@@ -4748,7 +4753,7 @@ class Settings(Window):
     def contrast_bind(b, v): return Gtk.InterfaceContrast.MORE if v else Gtk.InterfaceContrast.NO_PREFERENCE
 
     @staticmethod
-    def color_bind(b, v): return ("Light" if v == Adw.ColorScheme.FORCE_LIGHT else "Dark") if isinstance(v, int) else (Adw.ColorScheme.FORCE_LIGHT if v == "Light" else Adw.ColorScheme.FORCE_DARK)
+    def color_bind(b, v): return ("Light" if v == ColorScheme.FORCE_LIGHT else "Dark") if isinstance(v, int) else (ColorScheme.FORCE_LIGHT if v == "Light" else ColorScheme.FORCE_DARK)
 
     @staticmethod
     def do():
@@ -4828,8 +4833,8 @@ class Settings(Window):
             value = get_variant(self.text_scaling_factor)
         if name == "color_scheme":
             if not get:
-                DataSetting[title] = "Light" if v == Adw.ColorScheme.FORCE_LIGHT else "Dark"
-            value = GLib.Variant.new_uint32(1 if v == Adw.ColorScheme.FORCE_DARK else 2 if v == Adw.ColorScheme.FORCE_LIGHT else 0)
+                DataSetting[title] = "Light" if v == ColorScheme.FORCE_LIGHT else "Dark"
+            value = GLib.Variant.new_uint32(1 if v == ColorScheme.FORCE_DARK else 2 if v == ColorScheme.FORCE_LIGHT else 0)
         if get: return (namespace, get_name, value)
         if name == "apps": return Apps.sync()
         if name == "portals": return Portal.sync()
@@ -4964,11 +4969,11 @@ class ScreenCast(CancellablePrompt):
         if not self.videos:
             self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {}))) if self.invocation else None
             return
-        select = Adw.ComboRow(title="Video Source", model=Gtk.StringList.new(tuple(self.videos.keys())))
+        select = ComboRow(title="Video Source", model=Gtk.StringList.new(tuple(self.videos.keys())))
         box = self.get_extra_child()
         box.append(select)
         if audio_select:
-            s = Adw.ComboRow(title="Audio Source", model=PipeWireNode.recordable_options)
+            s = ComboRow(title="Audio Source", model=PipeWireNode.recordable_options)
             s.bind_property("selected", self, "audio-selected", DEFAULT_BIND)
             box.append(s)
         r = SwitchRow(title="Show Cursor", active=True)
@@ -5182,7 +5187,7 @@ class PrepareInstallPrompt(CancellablePrompt):
             r = EntryRow(title="Name")
             self.bind_property("install-name", r, "text", SYNC_BIND)
             box.get_last_child().add(r)
-        if editable_icon: box.get_last_child().add(Button(t=Adw.ButtonRow, title="Change Icon", callback=self.__class__.change_icon))
+        if editable_icon: box.get_last_child().add(Button(t=ButtonRow, title="Change Icon", callback=self.__class__.change_icon))
         self.install_name = name
         self.invocation = inv
         self.present()
@@ -5879,11 +5884,9 @@ class PipeWireItem:
             self.actions.prepend(self.link)
             self.links = TagRow(title="Links", drag=False, tag_class=PipeWireTag)
             group = RowsGroup()
-            self.from_combo = Adw.ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "name"))
-            t = Adw.ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "title"), model=PipeWirePort.input)
-            for i in (self.from_combo, t):
-                group.add(i)
-                PipeWireItem.model_wrap(i)
+            self.from_combo = ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "name"))
+            t = ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "title"), model=PipeWirePort.input)
+            for i in (self.from_combo, t): group.add(i)
             self.links.prompt = Prompt(callback=PipeWireItem.do_add_link, heading="New Link", extra_child=group)
             self.links.prompt.tagrow = self.links
             group = RowsGroup()
@@ -5916,8 +5919,6 @@ class PipeWireItem:
         w.connect("notify::selected-item", PipeWireItem.try_model_wrap)
         if isinstance(w, Gtk.DropDown):
             w = w.get_template_child(Gtk.DropDown, "button_item")
-        if isinstance(w, Adw.ComboRow):
-            w = w.get_template_child(Adw.ComboRow, "current")
         w.connect("map", PipeWireItem.try_model_wrap)
         PipeWireItem.try_model_wrap(w)
 
@@ -5928,8 +5929,6 @@ class PipeWireItem:
     def do_model_wrap(w, *_):
         if isinstance(w, Gtk.DropDown):
             w = w.get_template_child(Gtk.DropDown, "button_item")
-        if isinstance(w, Adw.ComboRow):
-            w = w.get_template_child(Adw.ComboRow, "current")
         while w.get_first_child():
             w = w.get_first_child()
         if isinstance(w, Gtk.Label): w.set_properties(ellipsize=Pango.EllipsizeMode.NONE, wrap=True)
@@ -6027,7 +6026,7 @@ class PipeWireManager(Bin):
         for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
             group = RowsGroup()
             for i in g:
-                r = Adw.ExpanderRow(title=i.title())
+                r = ExpanderRow(title=i.title())
                 view = Gtk.ListView(show_separators=True, model=Gtk.NoSelection())
                 view.set_factory(getattr(PipeWireStreamItem if n == 0 else PipeWireAudioItem if n == 1 else PipeWireDeviceItem, "factory"))
                 view.set_css_classes(["separators"])
@@ -6124,7 +6123,7 @@ class App(App):
         if m == "Apps": Apps.do()
         if m == "Player": Player.do()
         if m == "ColorScheme":
-            Settings.color_scheme = Adw.ColorScheme.FORCE_DARK if Settings.color_scheme == Adw.ColorScheme.FORCE_LIGHT else Adw.ColorScheme.FORCE_LIGHT
+            Settings.color_scheme = ColorScheme.FORCE_DARK if Settings.color_scheme == ColorScheme.FORCE_LIGHT else ColorScheme.FORCE_LIGHT
         if m == "Palette": Palette.do()
         return inv.return_value(None) if inv else None
 
