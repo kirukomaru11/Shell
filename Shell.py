@@ -1346,12 +1346,12 @@ Controller.list = List(Controller, unique="addr", static=True)
 
 class ControllerItem(ListItem):
     led_row = GObject.Property(type=ColorRow)
-    emulate_row = GObject.Property(type=Adw.SwitchRow)
+    emulate_row = GObject.Property(type=SwitchRow)
     audio_output_row = GObject.Property(type=ToggleGroupRow)
     def __init__(self):
         super().__init__(child=RowsGroup())
         self.led_row = ColorRow(title="LED", with_alpha=False)
-        self.emulate_row = Adw.SwitchRow(title="Emulate Xbox Gamepad")
+        self.emulate_row = SwitchRow(title="Emulate Xbox Gamepad")
         self.audio_output_row = ToggleGroupRow(title="Audio Output", toggles=[Toggle(tooltip=a, icon_name=b + "-symbolic", name=a) for a, b in (("Speakers", "audio-speakers"), ("Headset", "audio-headset"), ("None", "audio-volume-muted"))])
         self.audio_output_row.active = "None"
         for i in (self.led_row, self.emulate_row, self.audio_output_row): self.get_child().add(i)
@@ -2759,7 +2759,7 @@ class AppChooser(Window):
         gridview.get_model().bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         overlay.add_overlay(status)
         self.set_content(ToolbarView(content=overlay))
-        header = Gtk.HeaderBar()
+        header = HeaderBar()
         header.pack_end(Button(action_name="win.show-all", bindings=[(self.lookup_action("show-all"), "state", None, "tooltip-text", None, self.__class__.tooltip_bind), (None, "tooltip-text", None, "icon-name", None, self.__class__.icon_bind)]))
         header.set_tooltip_text(self.uri)
         self.get_content().add_top_bar(header)
@@ -2836,13 +2836,13 @@ class AppEditor(Window):
         self.box = box
         self.app = app
         self.set_properties(default_width=450, default_height=450, title=app.id)
-        header = Gtk.HeaderBar(show_title_buttons=False)
+        header = HeaderBar(show_title_buttons=False)
         header.pack_start(Button(callback=self.__class__.cancel, label="Cancel"))
         header.pack_end(Button(callback=self.__class__.confirm, label="Confirm", css_classes=("suggested-action",)))
         self.get_content().add_top_bar(header)
-        box.add(Adw.EntryRow(title="Name", text=app.name))
-        box.add(Adw.EntryRow(title="Icon", text=app.icon))
-        box.add(Adw.EntryRow(title="Command", text=app.command))
+        box.add(EntryRow(title="Name", text=app.name))
+        box.add(EntryRow(title="Icon", text=app.icon))
+        box.add(EntryRow(title="Command", text=app.command))
         box.add(TagRow(title="MimeType", tags=app.mimetypes or []))
         self.present()
 
@@ -2860,7 +2860,7 @@ class AppEditor(Window):
             row = self.box.get_row(len(r))
         for i in r:
             k = ("MimeTypes" if i.get_title() == "MimeType" else i.get_title()).lower()
-            v = i.get_text() if isinstance(i, Adw.EntryRow) else i.tags
+            v = i.get_text() if isinstance(i, EntryRow) else i.tags
             if not v and k in self.app.default: setattr(self.app, k, self.app.default[k])
             else: setattr(self.app, k, v)
         self.app.display_icon = None
@@ -3530,7 +3530,7 @@ class Palette(Palette, Window):
     def __init__(self, color):
         super().__init__(title=self.__class__.__name__)
         self.set_content(ToolbarView(extend_content_to_top_edge=True, content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)))
-        header = Gtk.HeaderBar(title_widget=Bin())
+        header = HeaderBar(title_widget=Bin())
         header.pack_start(Button(icon_name="color-select", css_classes=["flat", "circular"], callback=self.__class__.do))
         self.get_content().add_top_bar(header)
         box = self.get_content().get_content()
@@ -4114,16 +4114,16 @@ class Vault(ListObject):
         page = GroupsPage()
         group = RowsGroup(title="Vault")
         page.add(group)
-        r = Adw.EntryRow(title="Name")
+        r = EntryRow(title="Name")
         vault.bind_property("name", r, "text", SYNC_BIND)
         group.add(r)
-        r = Adw.SwitchRow(title="Prompt at startup")
+        r = SwitchRow(title="Prompt at startup")
         vault.bind_property("prompt-at-startup", r, "active", SYNC_BIND)
         group.add(r)
         group = RowsGroup(title="Path")
         page.add(group)
         for i in ("cypherdir", "mountpoint"):
-            r = Adw.EntryRow(title=getattr(Vault, i).nick or i.title())
+            r = EntryRow(title=getattr(Vault, i).nick or i.title())
             if i == "cypherdir" and self:
                 r.set_properties(text=vault.cypherdir, show_apply_button=True)
                 r.connect("apply", self.__class__.do_change_name)
@@ -4137,10 +4137,10 @@ class Vault(ListObject):
             t = prop.type.name
             title = prop.nick or i.replace("_", " ").title()
             if t == "gchararray":
-                r = Adw.EntryRow()
+                r = EntryRow()
                 vault.bind_property(i.replace("_", "-"), r, "text", SYNC_BIND)
             elif t == "gboolean":
-                r = Adw.SwitchRow()
+                r = SwitchRow()
                 vault.bind_property(i.replace("_", "-"), r, "active", SYNC_BIND)
             else: continue
             r.set_title(title)
@@ -4149,7 +4149,7 @@ class Vault(ListObject):
             group.add(r)
         toolbar = ToolbarView(content=page)
         toolbar.vault = vault
-        header = Gtk.HeaderBar()
+        header = HeaderBar()
         if self:
             header.pack_end(Button(icon_name="user-trash", tooltip_text="Delete", callback=Vault.delete))
             header.pack_end(Button(icon_name="document-edit", tooltip_text="Change Password", callback=Vault.change_password))
@@ -4285,7 +4285,7 @@ class Vault(ListObject):
             f = a.select_folder_finish(r).get_path()
         except:
             f = ""
-        r = b.get_ancestor(Adw.EntryRow)
+        r = b.get_ancestor(EntryRow)
         if not r: return
         r.set_text(f)
         if r.get_show_apply_button(): r.emit("apply")
@@ -4506,7 +4506,7 @@ class Settings(Window):
         stack = Adw.ViewStack()
         self.set_visible_child_name = stack.set_visible_child_name
         toolbar2 = ToolbarView(content=Adw.ViewSwitcherSidebar(stack=stack))
-        header2 = Gtk.HeaderBar(show_title_buttons=False)
+        header2 = HeaderBar(show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
         view = Adw.OverlaySplitView(content=Adw.NavigationPage(title="Content", child=stack), sidebar=Adw.NavigationPage(title="Settings", child=toolbar2))
@@ -4520,7 +4520,7 @@ class Settings(Window):
         self.add_breakpoint(self.breakpoint)
         for page, groups in self.__class__.pages.items():
             toolbar = ToolbarView()
-            header = Gtk.HeaderBar()
+            header = HeaderBar()
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
@@ -4557,8 +4557,8 @@ class Settings(Window):
                 p.add(o)
                 g = RowsGroup()
                 p.add(g)
-                p.add(Adw.EntryRow(title="ID", text=GLib.getenv("USER"), sensitive=False))
-                r = Adw.EntryRow(title="Name")
+                p.add(EntryRow(title="ID", text=GLib.getenv("USER"), sensitive=False))
+                r = EntryRow(title="Name")
                 self.user_avatar = DataSetting["User Avatar"] or ""
                 self.user_name = DataSetting["User Name"] or ""
                 self.connect("notify::user-avatar", self.__class__.do_changed)
@@ -4617,7 +4617,7 @@ class Settings(Window):
                         if i == "icon_theme":
                             self.icon_theme = DataSetting[title] or "Adwaita"
                             self.bind_property(i, Gtk.Settings.get_default(), "gtk-icon-theme-name", DEFAULT_BIND)
-                        r = Adw.EntryRow()
+                        r = EntryRow()
                         self.bind_property(i, r, "text", SYNC_BIND)
                     elif t == "gdouble":
                         if i == "text_scaling_factor":
@@ -4637,7 +4637,7 @@ class Settings(Window):
                             adw.adw_settings_start_override(adw_settings)
                             adw.adw_settings_override_high_contrast(adw_settings, bool(v))
                         if i == "primary_selection": self.bind_property(i, Gtk.Settings.get_default(), "gtk-enable-primary-paste", DEFAULT_BIND)
-                        r = Adw.SwitchRow()
+                        r = SwitchRow()
                         self.bind_property(i, r, "active", SYNC_BIND)
                     else: continue
                     r.set_title(title)
@@ -4681,7 +4681,7 @@ class Settings(Window):
         else:
             page_toolbar.set_content(StatusPage(title=f"{page} is open in another window"))
             toolbar = ToolbarView(content=content)
-            header = Gtk.HeaderBar()
+            header = HeaderBar()
             toolbar.add_top_bar(header)
             Settings.popout_button(content, header)
             w = Adw.ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=Adw.ToastOverlay(child=toolbar))
@@ -4715,7 +4715,7 @@ class Settings(Window):
     @staticmethod
     def view_page(title, path):
         toolbar = ToolbarView(content=View(uri_encode(path)))
-        header = Gtk.HeaderBar()
+        header = HeaderBar()
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
         page = Adw.NavigationPage(title=title, child=toolbar)
@@ -4972,12 +4972,12 @@ class ScreenCast(CancellablePrompt):
             s = Adw.ComboRow(title="Audio Source", model=PipeWireNode.recordable_options)
             s.bind_property("selected", self, "audio-selected", DEFAULT_BIND)
             box.append(s)
-        r = Adw.SwitchRow(title="Show Cursor", active=True)
+        r = SwitchRow(title="Show Cursor", active=True)
         r.bind_property("active", self, "show-cursor", DEFAULT_BIND)
         box.append(r)
         if not self.invocation:
             select.bind_property("selected", r, "visible", DEFAULT_BIND, bool_bind)
-            r = Adw.ActionRow(title="Save Location")
+            r = ActionRow(title="Save Location")
             b = Button(callback=self.__class__.select_file, icon_name="folder-open", valign=Gtk.Align.CENTER, bindings=[(self, "file", None, "tooltip-text", None, self.__class__.file_bind)])
             r.add_suffix(b)
             box.append(r)
@@ -5180,7 +5180,7 @@ class PrepareInstallPrompt(CancellablePrompt):
         box.append(image)
         if editable_icon or editable_name: box.append(RowsGroup())
         if editable_name:
-            r = Adw.EntryRow(title="Name")
+            r = EntryRow(title="Name")
             self.bind_property("install-name", r, "text", SYNC_BIND)
             box.get_last_child().add(r)
         if editable_icon: box.get_last_child().add(Button(t=Adw.ButtonRow, title="Change Icon", callback=self.__class__.change_icon))
