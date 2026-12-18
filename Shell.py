@@ -3787,8 +3787,8 @@ class Player(Window):
         self.empty.bind_property("visible", self.controls, "visible", INVERT_BIND)
         self.overlay.add_overlay(self.empty)
         self.set_content(Gtk.WindowHandle(child=self.overlay))
-        header = Gtk.CenterBox(valign=Gtk.Align.START, start_widget=self.unshift, center_widget=Adw.WindowTitle(), end_widget=self.shift)
-        self.bind_property("title", header.get_center_widget(), "title", DEFAULT_BIND)
+        header = Gtk.CenterBox(valign=Gtk.Align.START, start_widget=self.unshift, center_widget=Title(), end_widget=self.shift)
+        self.bind_property("title", header.get_center_widget(), "label", DEFAULT_BIND)
         self.overlay.add_overlay(header)
         self.__class__.player_iface = self.__class__.iface + ".Player"
         self.__class__.path = "/" + self.__class__.iface.replace(".", "/")
