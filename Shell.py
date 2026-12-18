@@ -1349,7 +1349,7 @@ class ControllerItem(ListItem):
     emulate_row = GObject.Property(type=Adw.SwitchRow)
     audio_output_row = GObject.Property(type=ToggleGroupRow)
     def __init__(self):
-        super().__init__(child=Adw.PreferencesGroup())
+        super().__init__(child=RowsGroup())
         self.led_row = ColorRow(title="LED", with_alpha=False)
         self.emulate_row = Adw.SwitchRow(title="Emulate Xbox Gamepad")
         self.audio_output_row = ToggleGroupRow(title="Audio Output", toggles=[Toggle(tooltip=a, icon_name=b + "-symbolic", name=a) for a, b in (("Speakers", "audio-speakers"), ("Headset", "audio-headset"), ("None", "audio-volume-muted"))])
@@ -2391,8 +2391,8 @@ class Clipboard(Gtk.Overlay):
                     if it.get_paintable(): image.set_from_paintable(it.get_paintable())
                     elif it.get_gicon(): image.set_from_gicon(it.get_gicon())
                     box.append(image)
-                return Gtk.DragIcon.get_for_drag(d).set_child(Adw.Clamp(maximum_size=300, child=box))
-            if isinstance(i, Gdk.Paintable): return Gtk.DragIcon.get_for_drag(d).set_child(Adw.Clamp(tightening_threshold=300, maximum_size=300, orientation=Gtk.Orientation.VERTICAL, child=Adw.Clamp(css_name="media", margin_top=10, margin_start=10, tightening_threshold=300, maximum_size=300, child=Gtk.Picture.new_for_paintable(i))))
+                return Gtk.DragIcon.get_for_drag(d).set_child(Clamp(maximum_size=300, child=box))
+            if isinstance(i, Gdk.Paintable): return Gtk.DragIcon.get_for_drag(d).set_child(Clamp(maximum_size=300, orientation=Gtk.Orientation.VERTICAL, child=Clamp(css_name="media", margin_top=10, margin_start=10, maximum_size=300, child=Gtk.Picture.new_for_paintable(i))))
             if isinstance(i, str): Gtk.DragIcon.get_for_drag(d).set_child(Gtk.Label(margin_top=10, margin_start=10, label=i[:1000] + ("..." if len(i) > 1000 else ""), css_classes=["title-4"], ellipsize=Pango.EllipsizeMode.END))
 
     @staticmethod
@@ -2829,9 +2829,9 @@ class DesktopAppItem(ListItem):
 
 class AppEditor(Window):
     app = GObject.Property(type=DesktopApp)
-    box = GObject.Property(type=Adw.PreferencesGroup)
+    box = GObject.Property(type=RowsGroup)
     def __init__(self, app):
-        box = Adw.PreferencesGroup()
+        box = RowsGroup()
         super().__init__(content=ToolbarView(content=Gtk.ScrolledWindow(child=box)))
         self.box = box
         self.app = app
@@ -4112,7 +4112,7 @@ class Vault(ListObject):
     def edit(self=None):
         vault = self or Vault()
         page = GroupsPage()
-        group = Adw.PreferencesGroup(title="Vault")
+        group = RowsGroup(title="Vault")
         page.add(group)
         r = Adw.EntryRow(title="Name")
         vault.bind_property("name", r, "text", SYNC_BIND)
@@ -4120,7 +4120,7 @@ class Vault(ListObject):
         r = Adw.SwitchRow(title="Prompt at startup")
         vault.bind_property("prompt-at-startup", r, "active", SYNC_BIND)
         group.add(r)
-        group = Adw.PreferencesGroup(title="Path")
+        group = RowsGroup(title="Path")
         page.add(group)
         for i in ("cypherdir", "mountpoint"):
             r = Adw.EntryRow(title=getattr(Vault, i).nick or i.title())
@@ -4130,7 +4130,7 @@ class Vault(ListObject):
             else: vault.bind_property(i, r, "text", SYNC_BIND)
             r.add_suffix(Button(icon_name="document-open", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Select Folder", callback=Vault.select_folder))
             group.add(r)
-        group = Adw.PreferencesGroup(title="Other")
+        group = RowsGroup(title="Other")
         page.add(group)
         for i in ("idle", "config", "passfile", "ctlsock", "fsck", "masterkey", "nonempty", "allow_other", "ro", "exec"):
             prop = getattr(Vault, i)
@@ -4173,7 +4173,7 @@ class Vault(ListObject):
     def change_password(b):
         toolbar = b.get_ancestor(ToolbarView)
         if not hasattr(toolbar, "vault"): return
-        g = Adw.PreferencesGroup()
+        g = RowsGroup()
         p = Prompt(callback=Vault.do_change_password, heading="Change Password", extra_child=g)
         p.add_css_class("vaults")
         if not toolbar.vault.passfile: g.add(PasswordRow(title="Master Key" if toolbar.vault.masterkey else "Password"))
@@ -4292,7 +4292,7 @@ class Vault(ListObject):
 
 class VaultItem(ListItem):
     def __init__(self):
-        super().__init__(child=Adw.PreferencesGroup())
+        super().__init__(child=RowsGroup())
         for i in ("cypherdir", "mountpoint"):
             r = LabelRow(title=getattr(Vault, i).nick or i.title())
             r.add_suffix(Button(name=i, icon_name="document-open", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Open Folder", callback=VaultItem.open_folder))
@@ -4555,7 +4555,7 @@ class Settings(Window):
                 o = Gtk.Overlay(child=self.avatar, halign=Gtk.Align.CENTER)
                 o.add_overlay(Button(css_classes=["blur-background", "circular", "avatar-edit"], halign=Gtk.Align.END, valign=Gtk.Align.END, tooltip_text="Edit", icon_name="document-edit", callback=self.__class__.avatar_edit_prompt))
                 p.add(o)
-                g = Adw.PreferencesGroup()
+                g = RowsGroup()
                 p.add(g)
                 p.add(Adw.EntryRow(title="ID", text=GLib.getenv("USER"), sensitive=False))
                 r = Adw.EntryRow(title="Name")
@@ -4577,7 +4577,7 @@ class Settings(Window):
                     p.add(r)
                     p.get_group(0).set_title("Configs")
             for k, v in (groups.items() if groups else {}):
-                g = Adw.PreferencesGroup(title=k)
+                g = RowsGroup(title=k)
                 p.add(g)
                 for i in v:
                     if not self.find_property(i): continue
@@ -4644,7 +4644,7 @@ class Settings(Window):
                     p.add(r)
                     self.connect(f"notify::{i.replace('_', '-')}", self.__class__.do_changed)
             if page == "Portal":
-                g = Adw.PreferencesGroup(title="Permissions")
+                g = RowsGroup(title="Permissions")
                 g.add(Button(t=Adw.ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
         stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
@@ -4737,7 +4737,7 @@ class Settings(Window):
     @staticmethod
     def avatar_edit_prompt(b):
         r = URIRow(multiple=False, text=Settings.user_avatar)
-        g = Adw.PreferencesGroup()
+        g = RowsGroup()
         g.add(r)
         p = Prompt(heading="Avatar URI", callback=Settings.__class__.set_avatar, extra_child=g)
         p.present(Settings)
@@ -5178,7 +5178,7 @@ class PrepareInstallPrompt(CancellablePrompt):
             self.install_icon = Gio.Icon.new_for_string("image-missing-symbolic").serialize()
         self.original_icon = self.install_icon
         box.append(image)
-        if editable_icon or editable_name: box.append(Adw.PreferencesGroup())
+        if editable_icon or editable_name: box.append(RowsGroup())
         if editable_name:
             r = Adw.EntryRow(title="Name")
             self.bind_property("install-name", r, "text", SYNC_BIND)
@@ -5220,7 +5220,7 @@ class UsbPrompt(CancellablePrompt):
     def __init__(self, inv, handle, parent_window, app_id, devices, options):
         heading = app_id or "Unknown App"
         heading += " wants access to the following USB devices:"
-        group = Adw.PreferencesGroup()
+        group = RowsGroup()
         for i in devices:
             device_id, properties, access = i
             props = properties.get("properties", {})
@@ -5879,7 +5879,7 @@ class PipeWireItem:
             self.link = Button(t=Gtk.ToggleButton, icon_name="insert-link-symbolic", tooltip_text="Link")
             self.actions.prepend(self.link)
             self.links = TagRow(title="Links", drag=False, tag_class=PipeWireTag)
-            group = Adw.PreferencesGroup()
+            group = RowsGroup()
             self.from_combo = Adw.ComboRow(enable_search=True, title="From", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "name"))
             t = Adw.ComboRow(enable_search=True, title="To", expression=Gtk.PropertyExpression.new(PipeWireObject, None, "title"), model=PipeWirePort.input)
             for i in (self.from_combo, t):
@@ -5887,7 +5887,7 @@ class PipeWireItem:
                 PipeWireItem.model_wrap(i)
             self.links.prompt = Prompt(callback=PipeWireItem.do_add_link, heading="New Link", extra_child=group)
             self.links.prompt.tagrow = self.links
-            group = Adw.PreferencesGroup()
+            group = RowsGroup()
             group.add(self.links)
             revealer = Gtk.Revealer(child=group)
             self.link.bind_property("active", revealer, "reveal-child", DEFAULT_BIND)
@@ -6026,7 +6026,7 @@ class PipeWireManager(Bin):
         PipeWireManager.wpctl = which("wpctl")
         self.add_css_class("audio")
         for n, g in enumerate((("playback", "recording"), ("input", "output"), ("devices",))):
-            group = Adw.PreferencesGroup()
+            group = RowsGroup()
             for i in g:
                 r = Adw.ExpanderRow(title=i.title())
                 view = Gtk.ListView(show_separators=True, model=Gtk.NoSelection())
