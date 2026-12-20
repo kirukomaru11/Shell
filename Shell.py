@@ -532,8 +532,7 @@ class LayerShell(Window):
     def __init__(self, layer="BACKGROUND", keyboard_mode="NONE", exclusive_zone=-1, anchor=(True, True, True, True), target=False, margin=(0, 0, 0, 0), css_name=None):
         if not css_name:
             css_name = self.__class__.__name__.lower()
-        super().__init__(css_name=css_name)
-        self.set_properties(default_width=1, default_height=1, height_request=1, width_request=1, title=self.__class__.__name__, decorated=False, focusable=target, can_focus=target, can_target=target, css_classes=("shell-window",))
+        super().__init__(decorated=False, focusable=target, can_focus=target, can_target=target, title=self.__class__.__name__, default_width=1, default_height=1, css_name=css_name)
         l = layer_shell
         if l:
             l.init_for_window(self)
@@ -1998,15 +1997,12 @@ class NotificationItem(ListItem):
         for i in NotificationPopup.get_all(): i.close()
         if self and self.item: self.item.remove()
 
-class NotificationPopup(ApplicationWindow):
+class NotificationPopup(Window):
     def __init__(self, notification):
-        super().__init__(height_request=1, width_request=1, default_width=360, default_height=100, application=App.default, content=Gtk.WindowHandle(focusable=True, child=NotificationItem(notification)), title=f"{notification.app}'s notification" if notification.app else "Notification")
+        super().__init__(default_width=360, content=Gtk.WindowHandle(focusable=True, child=NotificationItem(notification)), title=f"{notification.app}'s notification" if notification.app else "Notification")
         self.add_css_class("notifications")
         self.add_css_class("shell-window")
         self.present()
-
-    @staticmethod
-    def get_all(): return [i for i in Gtk.Window.list_toplevels() if isinstance(i, NotificationPopup)]
 
 class Notifications(Gtk.Overlay):
     do_not_disturb = GObject.Property(type=bool, default=False)
@@ -4158,7 +4154,7 @@ class Vault(ListObject):
         if Vaults.get_root() == Settings:
             page = NavigationPage(title=title, child=toolbar)
             Settings.get_content().push(page)
-        else: ApplicationWindow(default_width=600, default_height=600, application=App.default, title=title, content=ToastOverlay(child=toolbar)).present()
+        else: Window(default_width=600, default_height=600, title=title, content=toolbar).present()
 
     @staticmethod
     def do_change_name(r):
@@ -4687,7 +4683,7 @@ class Settings(Window):
             header = HeaderBar()
             toolbar.add_top_bar(header)
             Settings.popout_button(content, header)
-            w = ApplicationWindow(default_width=600, default_height=600, application=App.default, title=page, name=page, content=ToastOverlay(child=toolbar))
+            w = Window(default_width=600, default_height=600, title=page, name=page, content=toolbar)
             if hasattr(content, "setup_header"): content.setup_header(header)
             w.connect("close-request", self.__class__.do_close_popout_window)
             w.present()
@@ -4713,7 +4709,7 @@ class Settings(Window):
         view.pop()
         b.unparent()
         w.unparent()
-        ApplicationWIndow(application=App.default, content=w, title=page.get_title(), default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
+        Window(content=w, title=page.get_title(), default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
 
     @staticmethod
     def view_page(title, path):
