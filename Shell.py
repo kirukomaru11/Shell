@@ -792,7 +792,7 @@ class Background(LayerShell):
 class Wallpaper(LayerShell):
     overlay = GObject.Property(type=Gtk.Overlay)
     before = GObject.Property(type=Bin)
-    wm_connect = False
+    wm_bind = False
     def __init__(self):
         global Wallpaper
         Wallpaper = self
@@ -800,14 +800,16 @@ class Wallpaper(LayerShell):
         self.sync()
 
     def sync(self):
-        if self.wm_connect: WM.disconnect(self.wm_connect)
+        if self.wm_bind:
+            self.wm_bind.unbind()
+            self.wm_bind = None
         if not Settings.wallpaper:
             if self.get_mapped(): self.set_visible(False)
             self.set_content(None)
             self.overlay = None
             self.wm_connect = False
             return
-        self.wm_connect = WM.connect("notify::is-overview", self.__class__.overview_changed)
+        ListBinding(WM, "is-overview", self, "css-classes", item="overview")
         if not self.before:
             self.before = Bin(css_name="before", hexpand=True, vexpand=True)
         if not self.overlay:
@@ -815,9 +817,6 @@ class Wallpaper(LayerShell):
             self.overlay.add_overlay(self.before)
             self.set_content(self.overlay)
         self.present()
-
-    @staticmethod
-    def overview_changed(*_): Task.invoke(Wallpaper.add_css_class if WM.is_overview else Wallpaper.remove_css_class, "overview")
 
 class GamepadEmulator:
     cross = 304
@@ -4447,7 +4446,7 @@ class Settings(Window):
     text_scaling_factor = GObject.Property(type=float, minimum=0.01, maximum=1000.00, default=1.00)
 
     accent_color = GObject.Property(type=RGBA)
-    color_scheme = GObject.Property(type=ColorScheme, default=ColorScheme.FORCE_LIGHT)
+    color_scheme = GObject.Property(type=Gtk.InterfaceColorScheme, default=Gtk.InterfaceColorScheme.LIGHT)
     high_contrast = GObject.Property(type=bool, default=False)
 
     theme = GObject.Property(type=str)
@@ -4591,9 +4590,9 @@ class Settings(Window):
                             self.bind_property(i, CSS(priority=Gtk.STYLE_PROVIDER_PRIORITY_USER), "css", DEFAULT_BIND, self.__class__.accent_bind)
                         r = ColorRow()
                         self.bind_property(i, r, "rgba", SYNC_BIND)
-                    elif t == "AdwColorScheme" and i == "color_scheme":
-                        self.color_scheme = ColorScheme.FORCE_DARK if DataSetting[title] == "Dark" else ColorScheme.FORCE_LIGHT
-                        self.bind_property(i, App.default.get_style_manager(), "color-scheme", DEFAULT_BIND)
+                    elif t == "GtkInterfaceColorScheme" and i == "color_scheme":
+                        self.color_scheme = Gtk.InterfaceColorScheme.DARK if DataSetting[title] == "Dark" else Gtk.InterfaceColorScheme.LIGHT
+                        self.bind_property(i, Gtk.Settings.get_default(), "gtk-interface-color-scheme", DEFAULT_BIND)
                         r = ToggleGroupRow(toggles=[Toggle(label=i, name=i, icon_name=ii + "-symbolic") for i, ii in (("Light", "weather-clear"), ("Dark", "weather-clear-night"),)])
                         self.bind_property(i, r, "active", SYNC_BIND, self.__class__.color_bind, self.__class__.color_bind)
                     elif t == "PangoFontDescription":
@@ -4753,7 +4752,7 @@ class Settings(Window):
     def contrast_bind(b, v): return Gtk.InterfaceContrast.MORE if v else Gtk.InterfaceContrast.NO_PREFERENCE
 
     @staticmethod
-    def color_bind(b, v): return ("Light" if v == ColorScheme.FORCE_LIGHT else "Dark") if isinstance(v, int) else (ColorScheme.FORCE_LIGHT if v == "Light" else ColorScheme.FORCE_DARK)
+    def color_bind(b, v): return ("Light" if v == Gtk.InterfaceColorScheme.LIGHT else "Dark") if isinstance(v, Gtk.InterfaceColorScheme) else (Gtk.InterfaceColorScheme.LIGHT if v == "Light" else Gtk.InterfaceColorScheme.DARK)
 
     @staticmethod
     def do():
@@ -4833,8 +4832,8 @@ class Settings(Window):
             value = get_variant(self.text_scaling_factor)
         if name == "color_scheme":
             if not get:
-                DataSetting[title] = "Light" if v == ColorScheme.FORCE_LIGHT else "Dark"
-            value = GLib.Variant.new_uint32(1 if v == ColorScheme.FORCE_DARK else 2 if v == ColorScheme.FORCE_LIGHT else 0)
+                DataSetting[title] = "Light" if v == Gtk.InterfaceColorScheme.LIGHT else "Dark"
+            value = GLib.Variant.new_uint32(1 if v == Gtk.InterfaceColorScheme.DARK else 2 if v == Gtk.InterfaceColorScheme.LIGHT else 0)
         if get: return (namespace, get_name, value)
         if name == "apps": return Apps.sync()
         if name == "portals": return Portal.sync()
@@ -6123,7 +6122,7 @@ class App(App):
         if m == "Apps": Apps.do()
         if m == "Player": Player.do()
         if m == "ColorScheme":
-            Settings.color_scheme = ColorScheme.FORCE_DARK if Settings.color_scheme == ColorScheme.FORCE_LIGHT else ColorScheme.FORCE_LIGHT
+            Settings.color_scheme = Gtk.InterfaceColorScheme.DARK if Settings.color_scheme == Gtk.InterfaceColorScheme.LIGHT else Gtk.InterfaceColorScheme.LIGHT
         if m == "Palette": Palette.do()
         return inv.return_value(None) if inv else None
 
@@ -6146,11 +6145,6 @@ class App(App):
         t += ";".join([i for i in Portal.dbus.interfaces if not i.endswith(("Request", "Session"))])
         Spawner(["pkexec", "tee", f"/usr/share/xdg-desktop-portal/portals/{name}.portal"], read_func=print_args, input=t)
         return 0
-
-    @staticmethod
-    def default_show_about(*_):
-        if App.default.about.get_mapped(): App.default.about.close()
-        App.default.about.present(Settings if Settings.get_visible() and Settings.get_mapped() else None)
 
 class Portal:
     def __init__(self):
