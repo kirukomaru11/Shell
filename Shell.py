@@ -532,7 +532,7 @@ class LayerShell(Window):
     def __init__(self, layer="BACKGROUND", keyboard_mode="NONE", exclusive_zone=-1, anchor=(True, True, True, True), target=False, margin=(0, 0, 0, 0), css_name=None):
         if not css_name:
             css_name = self.__class__.__name__.lower()
-        super().__init__(decorated=False, focusable=target, can_focus=target, can_target=target, title=self.__class__.__name__, default_width=1, default_height=1, css_name=css_name)
+        super().__init__(decorated=False, focusable=target, can_focus=target, can_target=target, title=self.__class__.__name__, default_width=1, default_height=1, css_name=css_name, css_classes=[])
         l = layer_shell
         if l:
             l.init_for_window(self)
@@ -5662,7 +5662,8 @@ class PipeWireNode(PipeWireObject):
             p = "input" if self.media_class == "Audio/Source" else "output"
             if p == "input": PipeWireManager.bind_property("default-audio-source", self, "default", DEFAULT_BIND, self.__class__.default_bind)
             if p == "output": PipeWireManager.bind_property("default-audio-sink", self, "default", DEFAULT_BIND, self.__class__.default_bind)
-            self.device = PipeWireObject.objects[str(self.props.get("device.id"))]
+            d = PipeWireObject.objects[str(self.props.get("device.id"))]
+            self.device = d if isinstance(d, PipeWireDevice) else None
             if self.device:
                 self.device.bind_property(p, self, "model", DEFAULT_BIND)
                 self.device.bind_property(p + "-selected", self, "selected", SYNC_BIND)
