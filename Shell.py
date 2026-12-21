@@ -2004,6 +2004,12 @@ class NotificationPopup(Window):
         self.add_css_class("shell-window")
         self.present()
 
+    @staticmethod
+    def on_key_pressed(e, v, c, s):
+        if v == Gdk.KEY_Escape:
+            e.get_widget().get_root().close()
+            return True
+
 class Notifications(Gtk.Overlay):
     do_not_disturb = GObject.Property(type=bool, default=False)
     pause = GObject.Property(type=bool, default=False)
@@ -4498,9 +4504,9 @@ class Settings(Window):
     def __init__(self):
         global Settings
         Settings = self
-        stack = ViewStack()
+        stack = Stack()
         self.set_visible_child_name = stack.set_visible_child_name
-        toolbar2 = ToolbarView(content=ViewSwitcherSidebar(stack=stack))
+        toolbar2 = ToolbarView(content=StackSidebar(css_classes=[], stack=stack))
         header2 = HeaderBar(show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
@@ -4660,7 +4666,7 @@ class Settings(Window):
 
     @staticmethod
     def do_popout_button(b):
-        stack = b.get_ancestor(ViewStack)
+        stack = b.get_ancestor(Stack)
         Settings.toggle_popout(stack.get_visible_child_name() if stack else b.get_root().get_name())
 
     def toggle_popout(self, page):
