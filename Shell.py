@@ -2644,10 +2644,10 @@ class DesktopApp(ListObject):
     @staticmethod
     def custom_sort(self): return self.get("Custom", 0) if isinstance(self, dict) else getattr(self, "custom", 0)
 
-    def launch(self, uris=None):
+    def launch(self, uris=None, command=None):
         uris = uris or []
         if Apps.get_mapped(): Apps.set_visible(False)
-        command = GLib.shell_parse_argv(self.command)
+        command = GLib.shell_parse_argv(command or self.command)
         if not command[0]: return
         command = command[1]
         for n, i in enumerate(command):
@@ -6130,16 +6130,16 @@ class App(App):
         return inv.return_value(None) if inv else None
 
     @staticmethod
-    def shutdown(a):
-        App.default.data.data.close()
+    def shutdown(self):
+        self.data.close()
         for i in [i for i in Controller.list]: i.remove()
 
     @staticmethod
-    def command_line(app, cmd):
+    def command_line(self, cmd):
         options = cmd.get_options_dict().end().unpack()
         args = cmd.get_arguments()
         for i in args[1:]: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
-        if "install-portal" in options: Task(app.install_portal).start()
+        if "install-portal" in options: Task(self.install_portal).start()
         return 0
 
     def install_portal(self):
@@ -6369,6 +6369,28 @@ class Portal:
         print("Portal:", i, m, p)
         if inv: inv.return_value(None)
 
+if getattr(Gtk.FileDialog, "FileManager", None):
+    class FileManager(Gtk.FileDialog.FileManager):
+        def launch(c, paths):
+            a = DesktopApp.list.get_model()[INFO["ID"].replace("Shell", "Files") + ".desktop"]
+            if not a: return
+            command = a.command
+            if "@@u" in command:
+                command = command.replace("@@u", "").replace("@@", "")
+            command = command.replace("%U", f"--{c} %U")
+            a.launch(uris=paths, command=command)
+
+        @classmethod
+        def show_folders(cls, paths): cls.launch("show-folders", paths)
+
+        @classmethod
+        def show_items(cls, paths): cls.launch("show-items", paths)
+
+        @classmethod
+        def show_properties(cls, paths): cls.launch("show-properties", paths)
+else:
+    FileManager = None
+
 register_adapter(dict, json_string)
 register_adapter(list, json_string)
 register_adapter(tuple, json_string)
@@ -6521,6 +6543,7 @@ def main():
     Player()
     DBUS(SHELL_DBUS, INFO["ID"], DBUS.path(INFO["ID"]), App.handle_dbus)
     Clipboard.pause = DataSetting["Clipboard Pause"] or False
+    if FileManager: FileManager()
     App.default.main(css=APP_CSS)
 
 if __name__ == "__main__": main()
