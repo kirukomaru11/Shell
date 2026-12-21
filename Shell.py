@@ -6387,7 +6387,7 @@ if getattr(Gtk.FileDialog, "FileManager", None):
         def show_items(cls, paths): cls.launch("show-items", paths)
 
         @classmethod
-        def show_properties(cls, paths): cls.launch("show-properties", paths)
+        def show_properties(cls, paths): cls.launch("show-item-properties", paths)
 else:
     FileManager = None
 
