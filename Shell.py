@@ -4506,7 +4506,7 @@ class Settings(Window):
         Settings = self
         stack = Stack()
         self.set_visible_child_name = stack.set_visible_child_name
-        toolbar2 = ToolbarView(content=StackSidebar(css_classes=[], stack=stack))
+        toolbar2 = ToolbarView(content=Gtk.StackSidebar(css_classes=[], stack=stack))
         header2 = HeaderBar(show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
