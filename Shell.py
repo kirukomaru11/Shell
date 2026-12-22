@@ -4157,9 +4157,7 @@ class Vault(ListObject):
         else: header.pack_end(Button(icon_name="list-add", tooltip_text="Add", callback=Vault.do_add))
         toolbar.add_top_bar(header)
         title = "Edit" if self else "New"
-        if Vaults.get_root() == Settings:
-            page = NavigationPage(title=title, child=toolbar)
-            Settings.get_content().push(page)
+        if Vaults.get_root() == Settings: Settings.get_content().push(title=title, child=toolbar)
         else: Window(default_width=600, default_height=600, title=title, content=toolbar).present()
 
     @staticmethod
@@ -4512,7 +4510,7 @@ class Settings(Window):
         toolbar2.add_top_bar(header2)
         view = OverlaySplitView(content=NavigationPage(title="Content", child=stack), sidebar=NavigationPage(title="Settings", child=toolbar2))
         navigation = NavigationView()
-        navigation.add(NavigationPage(title="Settings", child=view))
+        navigation.add(title="Settings", child=view)
         super().__init__(content=navigation)
         self.stack = stack
         self.set_properties(default_width=800, default_height=800, hide_on_close=True)
@@ -4723,8 +4721,7 @@ class Settings(Window):
         header = HeaderBar()
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
-        page = NavigationPage(title=title, child=toolbar)
-        Settings.get_content().push(page)
+        Settings.get_content().push(title=title, child=toolbar)
 
     @staticmethod
     def do_wayfire_config(b): Settings.view_page(b.get_title(), GLib.getenv("WAYFIRE_CONFIG_FILE"))
