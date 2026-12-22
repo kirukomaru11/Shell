@@ -4677,10 +4677,10 @@ class Settings(Window):
         content.unparent()
         page_toolbar.set_content(None)
         if isinstance(page_content, StatusPage):
-            Task.invoke(page_toolbar.set_content, content)
             if root:
                 root.set_content(None)
                 root.close()
+            page_toolbar.set_content(content)
         else:
             page_toolbar.set_content(StatusPage(title=f"{page} is open in another window"))
             toolbar = ToolbarView(content=content)
