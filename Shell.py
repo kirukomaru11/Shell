@@ -4505,10 +4505,10 @@ class Settings(Window):
         stack = Stack()
         self.set_visible_child_name = stack.set_visible_child_name
         toolbar2 = ToolbarView(content=Gtk.StackSidebar(css_classes=[], stack=stack))
-        header2 = HeaderBar(show_title_buttons=False)
+        header2 = HeaderBar(title_widget=Title(label="Settings"), show_title_buttons=False)
         header2.pack_end(Button(t=Gtk.MenuButton, menu_model=App.default.default_menu, icon_name="open-menu", tooltip_text="Menu"))
         toolbar2.add_top_bar(header2)
-        view = OverlaySplitView(content=NavigationPage(title="Content", child=stack), sidebar=NavigationPage(title="Settings", child=toolbar2))
+        view = OverlaySplitView(content=stack, sidebar=toolbar2)
         navigation = NavigationView()
         navigation.add(title="Settings", child=view)
         super().__init__(content=navigation)
@@ -4519,7 +4519,7 @@ class Settings(Window):
         self.add_breakpoint(self.breakpoint)
         for page, groups in self.__class__.pages.items():
             toolbar = ToolbarView()
-            header = HeaderBar()
+            header = HeaderBar(title_widget=Title(label=page))
             toolbar.add_top_bar(header)
             header.pack_start(Button(t=Gtk.ToggleButton, icon_name="sidebar-show", tooltip_text="Sidebar", bindings=[(view, "show-sidebar", None, "active", SYNC_BIND)]))
             if page == "Vaults":
@@ -4647,7 +4647,6 @@ class Settings(Window):
                 g = RowsGroup(title="Permissions")
                 g.add(Button(t=ButtonRow, title="Clear Stored Permissions", callback=Permission.clear))
                 p.add(g)
-        stack.bind_property("visible-child-name", view.get_content(), "title", DEFAULT_BIND)
 
     @staticmethod
     def dpi_bind(b, v): return 96 * 1024 * v
