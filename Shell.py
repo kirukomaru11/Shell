@@ -4514,9 +4514,7 @@ class Settings(Window):
         super().__init__(content=navigation)
         self.stack = stack
         self.set_properties(default_width=800, default_height=800, hide_on_close=True)
-        self.breakpoint = Breakpoint.new(BreakpointCondition.new_length(BreakpointConditionLengthType.MAX_WIDTH, 650, LengthUnit.PX))
-        self.breakpoint.add_setter(view, "collapsed", True)
-        self.add_breakpoint(self.breakpoint)
+        self.add_setter(view, "collapsed", True, at_max_width=650)
         for page, groups in self.__class__.pages.items():
             toolbar = ToolbarView()
             header = HeaderBar(title_widget=Title(label=page))
