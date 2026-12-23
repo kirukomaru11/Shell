@@ -4843,7 +4843,7 @@ class Settings(Window):
             adw.adw_settings_start_override(adw_settings)
             adw.adw_settings_override_high_contrast(adw_settings, bool(v))
         if name.startswith("disable-"): Portal.dbus.connection.emit_signal(None, PORTAL_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (f"{PT_ID}.Lockdown", {name: value}, tuple())))
-        if name == "user-avatar":
+        if name == "user_avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             else: self.avatar.set_custom_image(None)
         if namespace == self.APPEARANCE and getattr(Niri, "connection", None): Niri.request("Action", { "DoScreenTransition": {} })
