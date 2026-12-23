@@ -1881,7 +1881,8 @@ class Keyboard(EventCodes, LayerShell):
 
     @staticmethod
     def keyboard_dispatcher(proxy, event, args):
-        if event == "keymap":
+        if event == "keymap" and not getattr(Keyboard, "done", False):
+            Keyboard.done = True
             format, fd, size = args
             lseek(fd, 0, SEEK_SET)
             Keyboard.virtual_keyboard.keymap(format, fd, size)
