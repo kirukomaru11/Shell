@@ -204,6 +204,11 @@ except ModuleNotFoundError:
         print("No Utils")
         sys.exit()
 
+NIRI = GLib.getenv("XDG_CURRENT_DESKTOP") == "niri"
+UMBRIEL = GLib.getenv("XDG_CURRENT_DESKTOP") == "umbriel"
+MANGO = GLib.getenv("XDG_CURRENT_DESKTOP") == "mango"
+WAYFIRE = GLib.getenv("XDG_CURRENT_DESKTOP") == "wayfire"
+
 try:
     adw = CDLL("libadwaita-1.so")
 except:
@@ -252,6 +257,7 @@ if FLATPAK_ID:
             HOST_ENV[i[0]] = i[1]
     HOST_HOME = Path(ROOT, HOST_ENV.get("HOME", Path("home", GLib.getenv("USER"))))
     HOST_DATA = Path(ROOT, HOST_ENV.get("XDG_DATA_HOME", Path(HOST_HOME, ".local", "share")))
+    HOST_CONFIG = Path(ROOT, HOST_ENV.get("XDG_CONFIG_HOME", Path(HOST_HOME, ".config")))
     HOST_SYSTEM_DATA = [Path(ROOT, i) for i in HOST_ENV.get("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/").split(":") if i]
     paths = set()
     for i in HOST_ENV["PATH"].split(":"): paths.add(Path(ROOT, i))
@@ -799,16 +805,11 @@ class Wallpaper(LayerShell):
         self.sync()
 
     def sync(self):
-        if self.wm_bind:
-            self.wm_bind.unbind()
-            self.wm_bind = None
         if not Settings.wallpaper:
             if self.get_mapped(): self.set_visible(False)
             self.set_content(None)
             self.overlay = None
-            self.wm_connect = False
             return
-        ListBinding(WM, "is-overview", self, "css-classes", item="overview")
         if not self.before:
             self.before = Bin(css_name="before", hexpand=True, vexpand=True)
         if not self.overlay:
@@ -1227,18 +1228,7 @@ class Controller(GObject.Object):
             self.emulator.handle(name, v)
             return
         if not self.desktop: return
-        if WM.is_overview and getattr(Niri, "connection", None):
-            if name in ("rx", "ry"):
-                if getattr(self, "r_reseted", False):
-                    if v > 128:
-                        Niri.request("Action", { f"Focus{'Workspace' if 'y' in name else 'Column'}{'Down' if 'y' in name else 'Right'}": {} })
-                    if 128 > v:
-                        Niri.request("Action", { f"Focus{'Workspace' if 'y' in name else 'Column'}{'Up' if 'y' in name else 'Left'}": {} })
-                setattr(self, "r_reseted", self.ry == 128 and self.rx == 128)
-            elif name == "ly" and self.mouse("l"): Gdk.Display.get_default().flush()
-        else:
-            if name == "ry" and (self.mouse("l") or self.scroll("r")): Gdk.Display.get_default().flush()
-        if name == "r3" and v and getattr(Niri, "connection", None): Niri.request("Action", { "ToggleOverview": {}})
+        if name == "ry" and (self.mouse("l") or self.scroll("r")): Gdk.Display.get_default().flush()
         if name == "l3" and v: self.comboed.add("l3")
         if name == "cross":
             if getattr(self, "ps", False) and v:
@@ -1266,7 +1256,6 @@ class Controller(GObject.Object):
                 self.comboed.add("ps")
                 self.comboed.add(name)
                 Player.handle_dbus(m="Shift")
-            elif WM.is_overview and v and getattr(Niri, "connection", None): Niri.request("Action", { "CloseWindow": {} })
         if name == "r2":
             if getattr(self, "ps", False) and v:
                 self.comboed.add("ps")
@@ -1306,10 +1295,7 @@ class Controller(GObject.Object):
                 Player.handle_dbus(m="Backward")
             elif v and Pointer: Pointer.send("SIDE")
         if name in ("up", "down", "left", "right"):
-            if WM.is_overview and v and getattr(Niri, "connection", None):
-                self.comboed.add(name)
-                Niri.request("Action", { f"Focus{'Workspace' if name in ('up', 'down') else 'Column'}{name.title()}": {} })
-            elif getattr(self, "r2", False) and name in ("up", "down"):
+            if getattr(self, "r2", False) and name in ("up", "down"):
                 self.comboed.add("r2")
                 self.send(Keyboard, "Home" if name == "up" else "End", v)
             elif getattr(self, "l2", False) and name in ("up", "down"):
@@ -2668,8 +2654,11 @@ class DesktopApp(ListObject):
                             command[n] = command[n].replace(f"{item}%{ite}{item}", "").strip()
         command = [i for i in command if i]
         if command:
-            if getattr(Niri, "connection", None): Niri.request("Action", { "Spawn": { "command": command } })
-            else: Spawner(command, detach=True)
+            if NIRI and not command[0] == "niri":
+                command = ["niri", "msg", "action", "spawn"] + command
+            if UMBRIEL and not command[0] == "umbriel":
+                command = ["umbriel", "msg", "spawn"] + command
+            Spawner(command, detach=True)
 
     def do_display_icon(self):
         v = self.icon or "image-x-generic-symbolic"
@@ -2886,7 +2875,7 @@ class Apps(LayerShell):
     def __init__(self):
         global Apps
         Apps = self
-        super().__init__(layer=("OVERLAY" if getattr(Wayfire, "connection", None) else "TOP"), target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
+        super().__init__(layer="TOP", target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
@@ -2916,13 +2905,10 @@ class Apps(LayerShell):
 
     @classmethod
     def sync(cls):
-        if cls.wm_connect: WM.disconnect(cls.wm_connect)
         if Settings.apps:
-            cls.wm_connect = WM.connect("notify::is-overview", cls.overview_changed)
             LastUsed.list.replace(App.default.data.read(table=LastUsed.table, return_dict=True, force_tuple=True))
             DesktopApp.update()
         else:
-            cls.wm_connect = False
             LastUsed.list.replace([])
             for i in getattr(DesktopApp, "monitors", []): i.cancel()
             DesktopApp.monitors = []
@@ -2940,10 +2926,6 @@ class Apps(LayerShell):
 
     @staticmethod
     def selection_activate(g, p): g.get_model().get_item(p).launch()
-
-    @staticmethod
-    def overview_changed(*_):
-        if Apps.get_mapped() and WM.is_overview: Task.invoke(Apps.set_visible, False)
 
     @staticmethod
     def act(a, b):
@@ -2970,7 +2952,6 @@ class Apps(LayerShell):
     def do(*_):
         if Apps.get_mapped(): Apps.set_visible(False)
         else:
-            if WM.is_overview: Niri.request("Action", {"ToggleOverview": {}})
             Apps.present()
             Apps.search.grab_focus()
 
@@ -3196,81 +3177,6 @@ class PortalFileDialog(Gtk.FileDialog):
         if self.invocation: self.invocation.return_value(GLib.Variant("(ua{sv})", (1, {})))
         if self.handle: Request.remove(self.handle)
         if not any(i != self and isinstance(i, Gtk.FileDialog) for i in Gtk.Window.list_toplevels()) and getattr(Gtk.FileDialog, "data_uninit", None): Gtk.FileDialog.data_uninit()
-
-class Niri:
-    seen_sessions = []
-    def __init__(self):
-        super().__init__()
-        self = self.__class__
-        s = GLib.getenv("NIRI_SOCKET")
-        if FLATPAK_ID:
-            s = Path(ROOT, s)
-        address = Gio.UnixSocketAddress.new(s)
-        try:
-            connection = Gio.SocketClient().connect(address)
-        except:
-            print("Could not connect to Niri")
-            return
-        connection.get_output_stream().write_all("\"EventStream\"\n".encode())
-        connection.get_output_stream().close()
-        reader = Gio.DataInputStream.new(connection.get_input_stream())
-        reader.read_line_async(GLib.PRIORITY_DEFAULT, None, self.read_line_async)
-        self.connection = Gio.SocketClient().connect(address)
-        self.reader = Gio.DataInputStream.new(self.connection.get_input_stream())
-
-    @staticmethod
-    def request(r, args={}):
-        Niri.connection.get_output_stream().write_all(((json_string({r: args}) if r == "Action" else f'"{r}"') + "\n").encode(), None)
-        Niri.connection.get_output_stream().flush()
-        return Niri.reader.read_line_utf8()[0]
-
-    @staticmethod
-    def read_line_async(reader, r):
-        line, size = reader.read_line_finish_utf8(r)
-        if not line: return reader.read_line_async(GLib.PRIORITY_DEFAULT, None, Niri.read_line_async)
-        if line.startswith("{\"OverviewOpenedOrClosed"):
-            WM.is_overview = "true" in line
-        elif line.startswith(("{\"CastsChanged", "{\"CastStartedOrChanged")):
-            casts = json(line)["CastsChanged"]["casts"] if line.startswith("{\"CastsChanged") else [json(line)["CastStartedOrChanged"]["cast"]]
-            for i in casts:
-                if line.startswith("{\"CastStartedOrChanged"):
-                    if not i["session_id"] in Niri.seen_sessions:
-                        if i["pw_node_id"] == None: continue
-                        Niri.seen_sessions.append(i["session_id"])
-                        continue
-                if not i["is_active"]: Niri.request("Action", { "StopCast": { "session_id": i["session_id"] } })
-        GLib.timeout_add(50, reader.read_line_async, *(GLib.PRIORITY_DEFAULT, None, Niri.read_line_async))
-
-class Wayfire:
-    def __init__(self):
-        super().__init__()
-        try:
-            self.__class__.connection = connection = Gio.SocketClient().connect(Gio.UnixSocketAddress.new(GLib.getenv("WAYFIRE_SOCKET")))
-        except:
-            print("Could not connect to Wayfire")
-            return
-        data = '{"method": "window-rules/events/watch", "data": {"events": ["plugin-activation-state-changed"]}}'.encode()
-        connection.get_output_stream().write(len(data).to_bytes(4, byteorder="little"))
-        connection.get_output_stream().write(data)
-        connection.get_output_stream().close()
-        Wayfire.read()
-
-    @staticmethod
-    def do_get_number(a, r):
-        n = int.from_bytes(a.read_bytes_finish(r).get_data(), byteorder="little")
-        Wayfire.connection.get_input_stream().read_bytes_async(n, GLib.PRIORITY_LOW, None, Wayfire.read)
-
-    @staticmethod
-    def read(a=None, r=None):
-        message = a.read_bytes_finish(r).get_data().decode() if a and r else ""
-        if "event" in message and '"plugin":"scale"' in message:
-            WM.is_overview = '"state":true' in message
-        Wayfire.connection.get_input_stream().read_bytes_async(4, GLib.PRIORITY_LOW, None, Wayfire.do_get_number)
-
-class WM(GObject.Object):
-    is_overview = GObject.Property(type=bool, default=False)
-
-WM = WM()
 
 class ImageCopy:
     sessions = []
@@ -4565,13 +4471,10 @@ class Settings(Window):
                 r.bind_property("text", self.avatar, "text", DEFAULT_BIND, self.__class__.user_avatar_bind)
                 p.add(r)
                 if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
-            if page == "Advanced":
-                if View and GLib.getenv("NIRI_CONFIG"):
-                    r = Button(callback=self.__class__.do_niri_config, t=ButtonRow, title="Niri Config")
-                    p.add(r)
-                    p.get_group(0).set_title("Configs")
-                if View and GLib.getenv("WAYFIRE_CONFIG_FILE"):
-                    r = Button(callback=self.__class__.do_wayfire_config, t=ButtonRow, title="Wayfire Config")
+            if page == "Advanced" and View:
+                for k, v in {"Niri": (GLib.getenv("NIRI_CONFIG") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "niri", "config.kdl")) if NIRI else "", "Wayfire": (GLib.getenv("WAYFIRE_CONFIG_FILE") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "wayfire.ini")) if WAYFIRE else "", "Umbriel": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "umbriel", "config.toml") if UMBRIEL else "", "Mango": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "mango", "config.conf") if MANGO else ""}.items():
+                    if not v: continue
+                    r = Button(callback=self.__class__.do_config, name=v, t=ButtonRow, title=f"{k} Config")
                     p.add(r)
                     p.get_group(0).set_title("Configs")
             for k, v in (groups.items() if groups else {}):
@@ -4648,6 +4551,9 @@ class Settings(Window):
                 p.add(g)
 
     @staticmethod
+    def do_config(b): Settings.view_page(b.get_title(), b.get_name())
+
+    @staticmethod
     def dpi_bind(b, v): return 96 * 1024 * v
 
     @staticmethod
@@ -4720,12 +4626,6 @@ class Settings(Window):
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
         Settings.get_content().push(title=title, child=toolbar)
-
-    @staticmethod
-    def do_wayfire_config(b): Settings.view_page(b.get_title(), GLib.getenv("WAYFIRE_CONFIG_FILE"))
-
-    @staticmethod
-    def do_niri_config(b): Settings.view_page(b.get_title(), GLib.getenv("NIRI_CONFIG"))
 
     @staticmethod
     def avatar_finish_func(p): Settings.avatar.set_custom_image(p)
@@ -4847,7 +4747,7 @@ class Settings(Window):
         if name == "user_avatar":
             if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             else: self.avatar.set_custom_image(None)
-        if namespace == self.APPEARANCE and getattr(Niri, "connection", None): Niri.request("Action", { "DoScreenTransition": {} })
+        if namespace == self.APPEARANCE and NIRI: Spawner("niri msg action do-screen-transition")
         if namespace: Portal.dbus.connection.emit_signal(None, PORTAL_PATH, f"{PT_ID}.Settings", "SettingChanged", GLib.Variant("(ssv)", (namespace, get_name, value)))
 
 class Authorize(EntryPrompt):
@@ -4951,7 +4851,7 @@ class ScreenCast(CancellablePrompt):
             for i in Gdk.Display.get_default().get_monitors():
                 self.videos[i.get_connector()] = i
             self.videos["Select Area"] = "Select Area"
-        if self.invocation and p and getattr(self.__class__, "iface", None) and getattr(Niri, "connection", None):
+        if self.invocation and p and getattr(self.__class__, "iface", None) and NIRI:
             self.session = self.__class__.niri_sessions[p[1]]
             self.videos["niri Dynamic Cast Target"] = 1
             toplevels = True
@@ -5066,7 +4966,7 @@ class ScreenCast(CancellablePrompt):
                 pipeline.set_state(Gst.State.PLAYING)
             else: pipeline.set_state(Gst.State.PLAYING)
             p.present()
-        elif not isinstance(vs, Gdk.Monitor) and not result and self.session and getattr(Niri, "connection", None) and SESSION:
+        elif not isinstance(vs, Gdk.Monitor) and not result and self.session and NIRI and SESSION:
             b = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, self.__class__.iface, self.session, self.__class__.iface + ".Session", None)
             SESSION.signal_subscribe(None, self.__class__.iface + ".Stream", "PipeWireStreamAdded", b.call_sync("RecordWindow", GLib.Variant("(a{sv})", ({"window-id": GLib.Variant("t", int(vs.identifier)), "cursor-mode": GLib.Variant("u", int(self.show_cursor))}, )), Gio.DBusCallFlags.NONE, 5000, None)[0], None, Gio.DBusSignalFlags.NONE, self.__class__.stream_added, self)
             b.call_sync("Start", None, Gio.DBusCallFlags.NONE, 5000, None)
@@ -6230,24 +6130,26 @@ class Portal:
             return inv.return_value(None) if inv else None
         if m == "RemoveNotification": return inv.return_value(None) if inv else None
         if m == "CreateSession":
-            session, response, results, cancel = p[1], 1, {}, None
+            session_id, session, response, results, cancel = "", p[1], 1, {}, None
             if i.endswith("ScreenCast"):
                 response = 0 if getattr(ImageCopy, "manager", None) else 1
-                if getattr(Niri, "connection", None) and SESSION and getattr(ScreenCast, "iface", None):
+                if NIRI and SESSION and getattr(ScreenCast, "iface", None):
                     try:
-                        r = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, ScreenCast.iface, DBUS.path(ScreenCast.iface), ScreenCast.iface, None).call_sync("CreateSession", GLib.Variant("(a{sv})", ({},)), Gio.DBusCallFlags.NONE, 5000, None)[0]
-                        ScreenCast.niri_sessions[p[1]] = r
+                        session_id = Gio.DBusProxy.new_sync(SESSION, Gio.DBusProxyFlags.NONE, None, ScreenCast.iface, DBUS.path(ScreenCast.iface), ScreenCast.iface, None).call_sync("CreateSession", GLib.Variant("(a{sv})", ({},)), Gio.DBusCallFlags.NONE, 5000, None)[0]
+                        ScreenCast.niri_sessions[p[1]] = session_id
                         response = 0
                     except Exception as e: del ScreenCast.iface
                 if response == 0:
                     def f():
-                        for k in tuple(ScreenCast.sessions.keys()):
-                            v = ScreenCast.sessions.get(k, {})
-                            if session in v.get("Handles", []): v["Handles"].remove(session)
-                            if v and not v.get("Handles", False):
-                                p = v.get("Pipeline", False)
-                                if p: ImageCopy.destroy_object(p)
-                                del ScreenCast.sessions[k]
+                        if session_id: Spawner(f"niri msg action stop-cast --session-id {session_id.rsplit('u', 1)[-1]}")
+                        else:
+                            for k in tuple(ScreenCast.sessions.keys()):
+                                v = ScreenCast.sessions.get(k, {})
+                                if session in v.get("Handles", []): v["Handles"].remove(session)
+                                if v and not v.get("Handles", False):
+                                    p = v.get("Pipeline", False)
+                                    if p: ImageCopy.destroy_object(p)
+                                    del ScreenCast.sessions[k]
                     cancel = f
             if response == 0: Session.export(session, cancel)
             return inv.return_value(GLib.Variant("(ua{sv})", (response, results)))
@@ -6526,8 +6428,6 @@ def main():
     Settings()
     Portal()
     Authorize.sync()
-    if GLib.getenv("NIRI_SOCKET"): Niri()
-    if GLib.getenv("WAYFIRE_SOCKET"): Wayfire()
     Wayland()
     Wallpaper()
     Background()
