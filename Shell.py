@@ -4612,12 +4612,11 @@ class Settings(Window):
     def do_popout(b):
         w = b.get_ancestor(ToolbarView)
         view = b.get_ancestor(NavigationView)
-        page = view.get_visible_page()
-        page.set_child(None)
+        title = view.get_visible_page().get_title()
         view.pop()
         b.unparent()
         w.unparent()
-        Window(content=w, title=page.get_title(), default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
+        Window(content=w, title=title, default_width=Settings.get_property("default-width"), default_height=Settings.get_property("default-height")).present()
 
     @staticmethod
     def view_page(title, path):
@@ -4632,15 +4631,10 @@ class Settings(Window):
 
     @staticmethod
     def set_avatar(p):
-        Settings.user_avatar = p.get_extra_child().get_row(0).get_text()
+        Settings.user_avatar = p.get_text()
 
     @staticmethod
-    def avatar_edit_prompt(b):
-        r = URIRow(multiple=False, text=Settings.user_avatar)
-        g = RowsGroup()
-        g.add(r)
-        p = Prompt(heading="Avatar URI", callback=Settings.__class__.set_avatar, extra_child=g)
-        p.present(Settings)
+    def avatar_edit_prompt(b): EntryPrompt(uri=True, uri_multiple=False, default_text=Settings.user_avatar, heading="Avatar URI", callback=Settings.__class__.set_avatar).present(Settings)
 
     @staticmethod
     def user_avatar_bind(b, v): return v or GLib.getenv("USER")
