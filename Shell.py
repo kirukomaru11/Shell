@@ -1756,7 +1756,7 @@ class Keyboard(EventCodes, LayerShell):
 
     def idle_move(self, d, v=True):
         w = self.get_focus()
-        super().do_move_focus(self, d)
+        super().do_move_focus(d)
         if w == self.get_focus():
             s = [i for i in w.get_parent()]
             n = s.index(w)
@@ -1878,8 +1878,8 @@ class Keyboard(EventCodes, LayerShell):
         self.set_focus(None)
         self.set_focus(None)
         self.has_hover = True
-        Pointer.send("BTN_LEFT")
-        super().present(self)
+        Pointer.send("LEFT")
+        super().present()
         if not hasattr(self, "_x"):
             self.realize()
             for i in ("x", "y"): Task.invoke(setattr, self, i, int(DataSetting[f"Keyboard Position {i.upper()}"] or 0))
@@ -4344,6 +4344,7 @@ class Settings(Window):
     DESKTOP = "org.gnome.desktop.interface"
     WM = "org.gnome.desktop.wm.preferences"
 
+    custom_css = GObject.Property(type=str, nick="Custom CSS")
     user_avatar = GObject.Property(type=str)
     user_name = GObject.Property(type=str)
 
@@ -4419,6 +4420,10 @@ class Settings(Window):
         navigation = NavigationView()
         navigation.add(title="Settings", child=view)
         super().__init__(content=navigation)
+        c = CSS(priority=Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+        self.custom_css =  DataSetting["Custom CSS"] or ""
+        self.bind_property("custom-css", c, "css", SYNC_BIND)
+        self.connect("notify::custom-css", self.__class__.do_changed)
         self.stack = stack
         self.set_properties(default_width=800, default_height=800, hide_on_close=True)
         self.add_setter(view, "collapsed", True, at_max_width=650)
@@ -4472,9 +4477,9 @@ class Settings(Window):
                 p.add(r)
                 if self.user_avatar: PaintableTask(func=self.__class__.avatar_finish_func, uri=self.user_avatar)
             if page == "Advanced" and View:
-                for k, v in {"Niri": (GLib.getenv("NIRI_CONFIG") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "niri", "config.kdl")) if NIRI else "", "Wayfire": (GLib.getenv("WAYFIRE_CONFIG_FILE") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "wayfire.ini")) if WAYFIRE else "", "Umbriel": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "umbriel", "config.toml") if UMBRIEL else "", "Mango": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "mango", "config.conf") if MANGO else ""}.items():
+                for k, v in {"Niri": (GLib.getenv("NIRI_CONFIG") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "niri", "config.kdl")) if NIRI else "", "Wayfire": (GLib.getenv("WAYFIRE_CONFIG_FILE") or Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "wayfire.ini")) if WAYFIRE else "", "Umbriel": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "umbriel", "config.toml") if UMBRIEL else "", "Mango": Path(HOST_CONFIG if FLATPAK_ID else CONFIG, "mango", "config.conf") if MANGO else "", "Custom CSS": True}.items():
                     if not v: continue
-                    r = Button(callback=self.__class__.do_config, name=v, t=ButtonRow, title=f"{k} Config")
+                    r = Button(callback=self.__class__.do_config, name=k if type(v) == bool else v, t=ButtonRow, title=k if all(i.isupper() for i in k.rsplit(" ", 1)[-1]) else f"{k} Config")
                     p.add(r)
                     p.get_group(0).set_title("Configs")
             for k, v in (groups.items() if groups else {}):
@@ -4620,7 +4625,12 @@ class Settings(Window):
 
     @staticmethod
     def view_page(title, path):
-        toolbar = ToolbarView(content=View(uri_encode(path)))
+        if title == "Custom CSS":
+            toolbar = ToolbarView(content=View(None, can_save=False, language="css"))
+            toolbar.get_content().get_buffer().set_property("text", Settings.custom_css)
+            toolbar.get_content().get_buffer().bind_property("text", Settings, "custom-css", DEFAULT_BIND)
+        else:
+            toolbar = ToolbarView(content=View(uri_encode(path)))
         header = HeaderBar()
         header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
