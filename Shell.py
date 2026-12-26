@@ -259,10 +259,11 @@ if FLATPAK_ID:
     HOST_DATA = Path(ROOT, HOST_ENV.get("XDG_DATA_HOME", Path(HOST_HOME, ".local", "share")))
     HOST_CONFIG = Path(ROOT, HOST_ENV.get("XDG_CONFIG_HOME", Path(HOST_HOME, ".config")))
     HOST_SYSTEM_DATA = [Path(ROOT, i) for i in HOST_ENV.get("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/").split(":") if i]
-    paths = set()
-    for i in HOST_ENV["PATH"].split(":"): paths.add(Path(ROOT, i))
-    for i in environ["PATH"].split(":"): paths.add(i)
-    environ["PATH"] = ":".join(paths)
+    if "PATH" in HOST_ENV:
+        paths = set()
+        for i in HOST_ENV["PATH"].split(":"): paths.add(Path(ROOT, i))
+        for i in environ["PATH"].split(":"): paths.add(i)
+        environ["PATH"] = ":".join(paths)
 
 from importlib import util, import_module
 
