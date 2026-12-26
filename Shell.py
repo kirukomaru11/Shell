@@ -2655,9 +2655,9 @@ class DesktopApp(ListObject):
                             command[n] = command[n].replace(f"{item}%{ite}{item}", "").strip()
         command = [i for i in command if i]
         if command:
-            if NIRI and not command[0] == "niri":
+            if NIRI and not command[0] == "niri" and which("niri"):
                 command = ["niri", "msg", "action", "spawn"] + command
-            if UMBRIEL and not command[0] == "umbriel":
+            if UMBRIEL and not command[0] == "umbriel" and which("umbriel"):
                 command = ["umbriel", "msg", "spawn"] + command
             Spawner(command, detach=True)
 
@@ -2859,7 +2859,7 @@ class AppEditor(Window):
         self.app = None
         self.close()
 
-class Apps(LayerShell):
+class Apps(Window):
     wm_connect = False
     drop_target_gtypes = (DesktopApp,)
 
@@ -2876,7 +2876,7 @@ class Apps(LayerShell):
     def __init__(self):
         global Apps
         Apps = self
-        super().__init__(layer="TOP", target=True, keyboard_mode="EXCLUSIVE", css_name=self.__class__.__name__.lower())
+        super().__init__(maximized=True, css_name=self.__class__.__name__.lower())
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
@@ -6333,6 +6333,7 @@ wallpaper.overview overlay > before { backdrop-filter: blur(10px); }
 .player:hover overlay > box,
 .player:hover controls { opacity: 1; }
 
+apps { background: none; }
 apps:drop(active) { box-shadow: none; outline: none; }
 apps:drop(active) .highlight { outline-width: 2px; outline-offset: -2px; outline-color: color-mix(in srgb, var(--accent-color) 50%, transparent); }
 apps overlay > box { border-spacing: 4px; }
