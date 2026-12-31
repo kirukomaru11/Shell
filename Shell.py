@@ -4618,10 +4618,10 @@ class Settings(Window):
         Task.invoke(Settings.toggle_popout, w.get_name())
 
     @staticmethod
-    def popout_button_tooltip_bind(b, v): return "Pop Out" if v == "adw-external-link-symbolic" else "Back to Settings"
+    def popout_button_tooltip_bind(b, v): return "Pop Out" if v == "external-link-symbolic" else "Back to Settings"
 
     @staticmethod
-    def popout_button_icon_bind(b, v): return "adw-external-link-symbolic" if v == Settings else "edit-undo-symbolic"
+    def popout_button_icon_bind(b, v): return "external-link-symbolic" if v == Settings else "edit-undo-symbolic"
 
     @staticmethod
     def do_popout(b):
@@ -4642,7 +4642,7 @@ class Settings(Window):
         else:
             toolbar = ToolbarView(content=View(uri_encode(path)))
         header = HeaderBar()
-        header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="adw-external-link", tooltip_text="Pop Out"))
+        header.pack_end(Button(callback=Settings.__class__.do_popout, icon_name="external-link", tooltip_text="Pop Out"))
         toolbar.add_top_bar(header)
         Settings.get_content().push(title=title, child=toolbar)
 
