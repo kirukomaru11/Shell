@@ -2799,10 +2799,11 @@ class AppChooser(Window):
     def selection_activate(g, p):
         self = g.get_root()
         if not self: return
-        i = g.get_model().get_item(p)
-        i.launch([self.uri])
+        if not isinstance(p, DesktopApp):
+            p = g.get_model().get_item(p)
+        p.launch([self.uri])
         if not LastUsed.list[self.content_type]: LastUsed.list.add(mimetype=self.content_type)
-        LastUsed.list[self.content_type].app = i.id
+        LastUsed.list[self.content_type].app = p.id
         self.__class__.do_close(self)
         self.close()
 
@@ -2876,7 +2877,7 @@ class Apps(Window):
     def __init__(self):
         global Apps
         Apps = self
-        super().__init__(maximized=True, css_name=self.__class__.__name__.lower())
+        super().__init__(hide_on_close=True, maximized=True, css_name=self.__class__.__name__.lower())
         self.context = Gtk.PopoverMenu(has_arrow=False)
         self.search = Gtk.SearchEntry(opacity=0, can_target=False)
         self.search.set_key_capture_widget(self)
@@ -2926,7 +2927,10 @@ class Apps(Window):
         if not Apps.lookup_action("show-hidden").get_state().unpack(): Apps.filters.append(Apps.hidden_filter)
 
     @staticmethod
-    def selection_activate(g, p): g.get_model().get_item(p).launch()
+    def selection_activate(g, p):
+        if not isinstance(p, DesktopApp):
+            p = g.get_model().get_item(p)
+        p.launch()
 
     @staticmethod
     def act(a, b):
@@ -2994,8 +2998,13 @@ class Apps(Window):
     def on_key_pressed(e, v, c, s):
         self = e.get_widget().get_root()
         if v == Gdk.KEY_Escape:
-            if self.search.get_text() == "": self.set_visible(False)
+            if self.search.get_text() == "": self.close()
             else: self.search.set_text("")
+        if v in (Gdk.KEY_space, Gdk.KEY_KP_Space):
+            f = self.get_focus()
+            if f and isinstance(f.get_parent(), Gtk.GridView):
+                self.__class__.selection_activate(f.get_parent(), f.get_first_child().item)
+                return True
 
     @staticmethod
     def on_drag_source_prepare(e, x, y):
