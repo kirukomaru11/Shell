@@ -2641,13 +2641,13 @@ class DesktopApp(ListObject):
         for n, i in enumerate(command):
             if uris:
                 if "%U" in i:
-                    command[n] = i.replace("%U", " ".join(uris))
+                    command[n] = i.replace("%U", " ".join([GLib.shell_quote(i) for i in uris]))
                 elif "%F" in command:
                     command[n] = i.replace("%F", " ".join([GLib.shell_quote(uri_decode(i)) for i in uris]))
                 elif "%u" in i:
-                    command[n] = i.replace("%u", uris[0])
+                    command[n] = i.replace("%u", GLib.shell_quote(uris[0]))
                 elif "%f" in i:
-                    command[n] = i.replace("%f", uri_decode(uris[0]))
+                    command[n] = i.replace("%f", GLib.shell_quote(uri_decode(uris[0])))
             else:
                 for it in ("F", "U"):
                     for ite in (it, it.lower()):
@@ -6047,7 +6047,7 @@ class App(App):
     def command_line(self, cmd):
         options = cmd.get_options_dict().end().unpack()
         args = cmd.get_arguments()
-        for i in args[1:]: AppChooser(options={"uri": (("file://" if not i.startswith(("file://", "https://", "http://")) else "") + i) if isinstance(i, str) else i.get_uri(),})
+        for i in args[1:]: AppChooser(options={"uri": (Gio.File.new_for_uri(i) if "://" in i else Gio.File.new_for_path(i).get_uri()) if isinstance(i, str) else i.get_uri(),})
         if "install-portal" in options: Task(self.install_portal).start()
         return 0
 
