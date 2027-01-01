@@ -1958,7 +1958,7 @@ class NotificationItem(ListItem):
         box.append(self.title)
         box.append(self.body)
         for i in box: i.bind_property("label", i, "visible", DEFAULT_BIND, bool_bind)
-        self.get_child().get_child().append(Gtk.ScrolledWindow(hexpand=True, child=box))
+        self.get_child().get_child().append(ScrolledWindow(hexpand=True, child=box))
         self.item = item
 
     def bind(self):
@@ -2007,7 +2007,7 @@ class Notifications(Gtk.Overlay):
         super().__init__()
         view = Gtk.ListView(model=Gtk.NoSelection(model=Notification.list), factory=NotificationItem.factory)
         view.set_css_classes([])
-        self.set_child(Gtk.ScrolledWindow(child=view))
+        self.set_child(ScrolledWindow(child=view))
         self.do_not_disturb = DataSetting["Do Not Disturb"] or False
         self.connect("notify::do-not-disturb", self.__class__.dnd_changed)
         self.connect("notify::pause", self.__class__.pause_changed)
@@ -2091,7 +2091,7 @@ class ClipboardData(ListObject):
 
     def save(self):
         l = [Gio.content_type_get_description(Gio.content_type_from_mime_type(i.rsplit(";charset", 1)[0])) for i in self.mimetypes]
-        d = Gtk.ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER, child=Gtk.DropDown(model=Gtk.StringList.new(l)))
+        d = ScrolledWindow(vscrollbar_policy=Gtk.PolicyType.NEVER, child=Gtk.DropDown(model=Gtk.StringList.new(l)))
         p = Prompt(heading="Save", extra_child=d, callback=self.__class__.try_save, confirm_callback=False)
         p.data = self
         p.present(Clipboard.get_root())
@@ -2144,7 +2144,7 @@ class ClipboardData(ListObject):
                 i.set_visible(False)
                 Clipboard.masonry.add(i)
             Clipboard.do_status()
-            Task.invoke(Clipboard.masonry.check_layout)
+            Task.invoke(Clipboard.masonry.queue_resize)
 
     def do_paintable(self):
         if self.paintable: return
@@ -2152,7 +2152,7 @@ class ClipboardData(ListObject):
             self.paintable = MediaStream(data=self.mimetypes["image/png"])
         except:
             self.paintable = Gtk.IconPaintable.new_for_file(Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).lookup_icon("image-missing", None, -1, 1, Gtk.TextDirection.NONE, Gtk.IconLookupFlags.FORCE_SYMBOLIC).get_file(), 1, 1)
-        Task.invoke(Clipboard.masonry.check_layout)
+        Task.invoke(Clipboard.masonry.queue_resize)
 
 ClipboardData.list = List(ClipboardData, list=True)
 
@@ -2186,7 +2186,7 @@ class ClipboardItem(Gtk.Overlay):
                 else: image.set_from_icon_name("image-missing-symbolic")
                 widget.append(image)
             classes.append("files")
-            widget = Gtk.ScrolledWindow(child=widget)
+            widget = ScrolledWindow(child=widget)
             if not any(isinstance(i, Gtk.FileDialog) for i in Gtk.Window.list_toplevels()) and hasattr(Gtk.FileDialog, "data_uninit"): Task.invoke(Gtk.FileDialog.data_uninit)
         elif "image/png" in self.data.mimetypes:
             widget = Gtk.Picture(content_fit=Gtk.ContentFit.COVER)
@@ -2222,7 +2222,7 @@ class ClipboardItem(Gtk.Overlay):
             widget = Gtk.Label(label=" ".join(self.data.mimetypes.keys()))
         if isinstance(widget, Gtk.Label):
             widget.set_properties(hexpand=True, vexpand=True, justify=Gtk.Justification.CENTER, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
-            widget = Gtk.ScrolledWindow(child=widget)
+            widget = ScrolledWindow(child=widget)
             classes.append("text")
         self.set_css_classes(classes)
         self.set_child(widget)
@@ -2280,7 +2280,7 @@ class Clipboard(Gtk.Overlay):
 
     def do_status(self):
         self.empty.set_visible(not self.search and len(ClipboardData.list) == 0)
-        self.no_results.set_visible(self.search and not any(i.get_visible() for i in self.masonry.children))
+        self.no_results.set_visible(self.search and not any(i.get_visible() for i in self.masonry))
 
     @staticmethod
     def pause_changed(self, p):
@@ -2415,7 +2415,7 @@ class Clipboard(Gtk.Overlay):
                     if Gdk.ModifierType.SHIFT_MASK in e.get_current_event_state(): Task.invoke(Toast, "Copied HEX", timeout=2)
             elif bn == 1:
                 if signal != "released": return
-                if i != w.get_ancestor(Masonry).children[0]: Task.invoke(i.data.set)
+                if i != w.get_ancestor(Masonry).get_first_child(): Task.invoke(i.data.set)
 
     @staticmethod
     def set(content):
@@ -2746,7 +2746,7 @@ class AppChooser(Window):
         gridview.set_css_classes([])
         gridview.connect("activate", self.__class__.selection_activate)
         App.default.set_accels_for_action("win.show-all", ["<primary>h"])
-        overlay = Gtk.Overlay(child=Gtk.ScrolledWindow(child=gridview))
+        overlay = Gtk.Overlay(child=ScrolledWindow(child=gridview))
         status = StatusPage(title="No Apps", icon_name="preferences-desktop-apps-symbolic")
         gridview.get_model().bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         overlay.add_overlay(status)
@@ -2825,7 +2825,7 @@ class AppEditor(Window):
     box = GObject.Property(type=RowsGroup)
     def __init__(self, app):
         box = RowsGroup()
-        super().__init__(content=ToolbarView(content=Gtk.ScrolledWindow(child=box)))
+        super().__init__(content=ToolbarView(content=ScrolledWindow(child=box)))
         self.box = box
         self.app = app
         self.set_properties(default_width=450, default_height=450, title=app.id)
@@ -2889,7 +2889,7 @@ class Apps(Window):
         gridview = Gtk.GridView(single_click_activate=True, factory=DesktopAppItem.factory, min_columns=6, model=Gtk.NoSelection(model=filter))
         gridview.set_css_classes([])
         gridview.connect("activate", self.__class__.selection_activate)
-        self.get_content().add_overlay(Gtk.ScrolledWindow(child=gridview, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.get_content().add_overlay(ScrolledWindow(child=gridview, hscrollbar_policy=Gtk.PolicyType.NEVER))
         self.get_content().get_last_child().get_vscrollbar().set_visible(False)
         self.get_content().add_overlay(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, valign=Gtk.Align.CENTER, vexpand=True))
         for i in (Gtk.Image(icon_name="edit-find-symbolic", pixel_size=256), Gtk.Label(label="No Results")): self.get_content().get_last_child().append(i)
@@ -4269,7 +4269,7 @@ class Vaults(Bin):
             Vault.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
             v = Gtk.ListView(model=Gtk.NoSelection(model=Vault.list), factory=VaultItem.factory)
             v.set_css_classes([])
-            self.set_child(Gtk.Overlay(child=Gtk.ScrolledWindow(child=v)))
+            self.set_child(Gtk.Overlay(child=ScrolledWindow(child=v)))
             self.get_child().add_overlay(status)
         else: self.set_child(StatusPage(icon_name="system-lock-screen-symbolic", title="Could not find gocryptfs"))
         self.pause = DataSetting["Vaults Pause"] or False
@@ -4297,7 +4297,7 @@ class Controllers(Gtk.Overlay):
         Controller.list.bind_property("n-items", status, "visible", DEFAULT_BIND, invert_bool_bind)
         v = Gtk.ListView(model=Gtk.NoSelection(model=Controller.list), factory=ControllerItem.factory)
         v.set_css_classes([])
-        super().__init__(child=Gtk.ScrolledWindow(child=v))
+        super().__init__(child=ScrolledWindow(child=v))
         self.add_overlay(status)
         self.add_css_class("controllers")
         self.connect("notify::pause", self.__class__.pause_changed)
@@ -6378,14 +6378,14 @@ keyboard .key#Esc label { transform: scale(1.25); }
 
 .clipboard colorbutton button,
 .clipboard colorbutton colorswatch { border-radius: 0px; padding: 0px; border: none; }
-.clipboard masonry view { margin-top: 0px; }
+.clipboard masonry { margin-top: 0px; }
 .clipboard flowbox image { -gtk-icon-size: 44px; }
 .clipboard .close-button { padding: 0px; min-width: 24px; min-height: 24px; }
-.clipboard masonry column > clipboard > button { margin: 6px; opacity: 0; transition: all 0.3s; }
-.clipboard masonry column > clipboard:hover > button,
-.clipboard masonry column > clipboard:focus-within > button { opacity: 1; }
-.clipboard masonry column > clipboard { min-height: 150px; }
-.clipboard masonry column > clipboard > scrolledwindow label { padding: 20px; font-size: 20px; font-weight: bold; }
+.clipboard masonry clipboard > button { margin: 6px; opacity: 0; transition: all 0.3s; }
+.clipboard masonry clipboard:hover > button,
+.clipboard masonry clipboard:focus-within > button { opacity: 1; }
+.clipboard masonry clipboard { min-height: 150px; }
+.clipboard masonry clipboard > scrolledwindow label { padding: 20px; font-size: 20px; font-weight: bold; }
 
 .notifications listview { background: none; border-spacing: 6px; padding: 0px 6px 6px 6px; }
 .notifications listview row { padding: 0px; border-radius: 12px; }
