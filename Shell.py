@@ -2256,7 +2256,7 @@ class Clipboard(Gtk.Overlay):
         Clipboard = self
         super().__init__()
         self.masonry = Masonry()
-        self.set_child(self.masonry)
+        self.set_child(ScrolledWindow(child=self.masonry))
         self.empty, self.no_results = StatusPage(title="Empty", icon_name="edit-paste-symbolic", visible=True), StatusPage(title="No Results", icon_name="edit-find-symbolic", visible=False)
         self.add_overlay(self.empty)
         self.add_overlay(self.no_results)
